@@ -7,12 +7,12 @@ Carga una ruta GPX de ciclismo o carrera, elige la hora de salida y tu velocidad
 - **La temperatura**, la sensación térmica, las rachas y la probabilidad de lluvia en cada punto.
 - **Un perfil de altitud** relleno con el color del viento, con km y hora de paso en el eje.
 
-Es una web estática: el GPX se procesa en el navegador y nunca se sube a ningún servidor. Opcionalmente, un pequeño servicio aparte lee [enlaces de Strava y Garmin Connect](#importar-desde-un-enlace); de momento, solo en preproducción. La meteo viene de [Open-Meteo](https://open-meteo.com/) (gratis, sin clave) y el mapa de [OpenStreetMap](https://www.openstreetmap.org/) con [Leaflet](https://leafletjs.com/).
+Es una web estática: el GPX se procesa en el navegador y nunca se sube a ningún servidor. También puede leer [enlaces de rutas públicas de Garmin Connect](#importar-desde-un-enlace-de-garmin-connect); de momento, solo en preproducción. La meteo viene de [Open-Meteo](https://open-meteo.com/) (gratis, sin clave) y el mapa de [OpenStreetMap](https://www.openstreetmap.org/) con [Leaflet](https://leafletjs.com/).
 
 | Entorno | Dominio | Rama | Dónde se ejecuta |
 | --- | --- | --- | --- |
 | Producción | `gpx.sogra.es` | `main` | GitHub Pages (workflow `pages.yml`) |
-| Preproducción | `pre.gpx.sogra.es` | `develop` | Cloudflare Workers (workflow `pre.yml`) |
+| Preproducción | `pre.gpx.sogra.es` | `develop` | Cloudflare Workers (`wrangler.jsonc`) |
 
 ## Páginas
 
@@ -49,47 +49,26 @@ El tiempo total no cambia (distancia ÷ media indicada); lo que cambia es cómo 
 
 Las pendientes se miden cada 200 m para no sumar el ruido del GPS. La lógica está en `web/js/lib/pacing.js`.
 
-## Importar desde un enlace
+## Importar desde un enlace de Garmin Connect
 
-Además de subir un `.gpx`, se puede pegar un enlace de ruta. La app reconoce de qué plataforma es y pide el GPX al **servicio de importación** (`server/`, Node sin dependencias), porque el navegador no puede leer Strava ni Garmin directamente (CORS y credenciales). El GPX que devuelve sigue el mismo camino que un archivo.
+Además de subir un `.gpx`, se puede pegar el enlace de una **ruta pública** de Garmin Connect (`connect.garmin.com/app/course/…`). Se importan el nombre, el recorrido y la altitud, sin cuentas ni claves, y la ruta sigue el mismo camino que un archivo.
+
+1. Garmin ofrece una página para incrustar rutas públicas en otras webs (`/embed/course/<id>`) que lleva el recorrido completo.
+2. El navegador no puede leerla desde otra web (CORS), así que la pide un intermediario mínimo, `server/worker.js`. Solo acepta identificadores numéricos de rutas y no guarda nada.
+3. El navegador extrae los puntos (`web/js/lib/garmin.js`).
 
 | Enlace | Qué pasa |
 | --- | --- |
-| `strava.com/routes/…` | Se importa con la API oficial, tras pulsar **Conectar con Strava** |
-| `strava.com/activities/…` | No se importa: la API no exporta actividades a GPX. Se explica cómo hacerlo a mano |
-| `strava.app.link/…` | Se pide la dirección completa |
-| `connect.garmin.com/…/course/…` y `…/activity/…` | Se reconoce. Solo se importa si hay una dirección configurada (ver abajo); si no, se explica cómo descargar el GPX |
+| Ruta pública de Garmin | Se importa |
+| Ruta privada o borrada | Aviso. En Garmin Connect hay que cambiar su privacidad a pública |
+| Actividad de Garmin (`/activity/…`) | No se importa, solo rutas |
+| Strava | No se importa: exige iniciar sesión, y su API, una suscripción |
 
-Cuando la importación automática no es posible, la app enseña los pasos para descargar el GPX, un enlace a la ruta y un botón para elegir el archivo descargado.
+Cuando no se puede importar, la app explica cómo descargar el GPX a mano y ofrece elegir el archivo.
 
-### Limitaciones reales
+**Limitación:** no es una API oficial. Si Garmin cambia esa página o la cierra, la importación dejará de funcionar hasta adaptar `parseCoursePage`; la app lo avisará y los archivos seguirán funcionando.
 
-**Strava**
-
-- Hasta las rutas públicas exigen iniciar sesión, así que cada persona conecta su cuenta (OAuth, permisos `read` y `read_all`). No se usa un token común a propósito: los [términos de la API](https://www.strava.com/legal/api) no permiten enseñar a otros los datos de una cuenta.
-- Crear la aplicación en Strava requiere una suscripción. Las nuevas empiezan en modo de **un solo usuario**: solo puede conectarse la cuenta que la creó. Ampliarlo se pide en su panel ([detalles](https://developers.strava.com/docs/getting-started/)).
-- Límite por defecto: 200 peticiones cada 15 minutos y 2.000 al día para toda la aplicación.
-- La API cambia de dirección a `https://api-v3.strava.com`, disponible desde el 4 de enero de 2027: se ajusta con `STRAVA_API_URL`.
-- Antes de abrirlo al público hay que usar el botón oficial «Connect with Strava» que piden sus [normas de marca](https://developers.strava.com/guidelines/).
-
-**Garmin Connect**
-
-- No hay API pública para leer la ruta de un enlace (la Courses API es para empresas aprobadas) y su `robots.txt` excluye `/app/` y `/modern/`. Por eso **de fábrica no se consulta Garmin**.
-- Si consigues una dirección autorizada que devuelva el GPX, ponla con `{id}` en `GARMIN_COURSE_GPX_URL` o `GARMIN_ACTIVITY_GPX_URL`. Si Garmin responde con un bloqueo o un inicio de sesión, se avisa y se ofrece la vía manual; no se intenta esquivar.
-
-### Privacidad y seguridad
-
-- El servicio no guarda ni registra enlaces, rutas ni tokens. La sesión de Strava va en una cookie cifrada y `HttpOnly`; **Desconectar** la borra y retira el permiso en Strava.
-- Nunca pide la URL que llega del navegador: solo usa el identificador numérico, con destinos fijos.
-- Solo acepta peticiones de la web indicada en `IMPORT_APP_URL`.
-
-### Probarlo en local
-
-`npm run dev` ya incluye el servicio en `/api/`; las variables `STRAVA_*` e `IMPORT_SESSION_SECRET` se leen del entorno (Strava admite `localhost` como vuelta). Para probarlo igual que en Cloudflare, copia `.dev.vars.example` como `.dev.vars` y ejecuta `ROUTE_IMPORT_URL=../api/ npm run dev:pre`.
-
-### Llevarlo a producción
-
-GitHub Pages no puede ejecutar el servicio, así que `gpx.sogra.es` sigue admitiendo solo archivos mientras `ROUTE_IMPORT_URL` esté vacía. Para activarlo: otro Worker con su propio subdominio (por ejemplo `api.gpx.sogra.es`), `IMPORT_APP_URL=https://gpx.sogra.es/app/`, `IMPORT_PUBLIC_URL=https://api.gpx.sogra.es/api/` y la variable del repositorio `ROUTE_IMPORT_URL` con esa misma dirección. Tiene que colgar de `sogra.es` para que el navegador envíe la cookie.
+`npm run dev` incluye el intermediario. Para activarlo en producción basta con crear la variable del repositorio `ROUTE_IMPORT_URL` con `https://pre.gpx.sogra.es/api/` (GitHub Pages no puede ejecutarlo) y volver a publicar.
 
 ## Rutas recientes
 
@@ -203,7 +182,7 @@ web/                    La web que se sirve (HTML, CSS y módulos JS, sin compil
     ├── i18n.js         Textos en español e inglés (portada y app)
     ├── lib/            Lógica pura y testeada: GPX, geometría, tiempos, meteo, viento, plan
     └── ui/             Mapa (Leaflet), perfil (SVG) y formato
-server/                 Servicio que convierte enlaces de Strava y Garmin en GPX (worker.js: entrada en Cloudflare)
+server/worker.js        Intermediario para leer rutas de Garmin (Cloudflare Workers)
 wrangler.jsonc          Preproducción en Cloudflare Workers
 test/                   Tests con node --test (sin dependencias)
 scripts/                Servidor de desarrollo y generador de la web estática (GitHub Pages)
@@ -229,8 +208,8 @@ No hay paso de compilación: editas `web/` y recargas. Para probar otra configur
 ## Flujo de ramas
 
 1. Trabaja en una rama a partir de `develop` (`feat/...`, `fix/...`) y abre un PR hacia `develop`.
-2. Al fusionar en `develop`, el workflow **Preproducción (Cloudflare Workers)** pasa los tests y publica la web y el servicio de importación.
-3. Revísalo en `pre.gpx.sogra.es`.
+2. Al fusionar en `develop`, Cloudflare publica la web en `pre.gpx.sogra.es`.
+3. Revísalo allí.
 4. Cuando esté bien, PR de `develop` a `main`. Al fusionar, el workflow **Producción (GitHub Pages)** pasa los tests y publica la web en `gpx.sogra.es`.
 
 Cada imagen de Docker se publica también con la etiqueta `sha-<commit>`, para volver a una versión anterior fijando `PRE_IMAGE` en `.env`. La versión desplegada (rama@commit) aparece al pie de la página.
@@ -253,7 +232,7 @@ GitHub Pages en repositorios privados necesita un plan de pago; con el plan grat
 
 Ya no hay `.env.pro`: se usan las **variables del repositorio** (Settings → Secrets and variables → Actions → pestaña *Variables*), con los mismos nombres que [`.env.pro.example`](.env.pro.example), por ejemplo `BIKE_SPEED_KMH=27`. Un cambio de variable se aplica en la siguiente publicación (merge a `main` o *Run workflow*).
 
-Diferencias con Docker: GitHub Pages no permite cabeceras HTTP propias, así que la CSP va como `<meta>` en el HTML, y la no indexación de pre no aplica.
+Diferencias con Docker: GitHub Pages no permite cabeceras HTTP propias, así que la CSP va como `<meta>` en el HTML, y la no indexación de pre no aplica porque pre sigue en la VM.
 
 ### Buscadores
 
@@ -267,45 +246,33 @@ La CI sigue publicando la imagen `:latest` desde `main`. Si algún día quieres 
 
 ## Preproducción en Cloudflare Workers
 
-Cloudflare sirve `dist/` y ejecuta el servicio de importación en `/api/`, en el plan gratuito y sin servidor propio. No toca `gpx.sogra.es`. La configuración está en `wrangler.jsonc`. GitHub Pages no sirve para `pre`: solo admite un dominio por repositorio y no ejecuta código.
+Cloudflare sirve la web y ejecuta el intermediario de Garmin en `/api/`, en el plan gratuito, sin servidor, claves ni secretos. No toca `gpx.sogra.es`. GitHub Pages no sirve para pre: solo admite un dominio por repositorio y no ejecuta código.
 
 ### Configurar una vez
 
-1. **DNS:** en Cloudflare, borra cualquier registro de `pre.gpx.sogra.es`. Al publicar, Cloudflare crea el registro y el certificado; si existe un `CNAME`, la publicación falla.
-2. **Token de Cloudflare:** [API tokens](https://dash.cloudflare.com/?to=/:account/api-tokens) → *Create Token* → **Edit Cloudflare Workers**, limitado a tu cuenta y a la zona `sogra.es`.
-3. **Secretos en GitHub** (Settings → Secrets and variables → Actions → *Secrets*):
+1. **DNS:** en Cloudflare, borra el registro `pre.gpx` de `sogra.es`. Al publicar se crea solo, con su certificado; si ya existe un `CNAME`, la publicación falla.
+2. **Conectar el repositorio:** en Cloudflare, *Workers & Pages* → *Create* → importar este repositorio de GitHub.
+   - Nombre: `gpx-weather-ride-pre` (tiene que coincidir con `wrangler.jsonc`).
+   - Rama de producción: `develop`.
+   - Comando de compilación: vacío. Comando de despliegue: `npx wrangler deploy`.
 
-   | Secreto | Valor |
-   | --- | --- |
-   | `CLOUDFLARE_API_TOKEN` | El token del paso 2 |
-   | `CLOUDFLARE_ACCOUNT_ID` | El identificador de tu cuenta de Cloudflare |
-   | `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET` | Opcionales. De <https://www.strava.com/settings/api>, con *Authorization Callback Domain* `pre.gpx.sogra.es` |
-   | `IMPORT_SESSION_SECRET` | Obligatorio con Strava. Cifra la cookie de sesión: 32 caracteres aleatorios o más |
+Desde entonces, cada push a `develop` se publica solo.
 
-4. **Publicar:** merge en `develop`, o Actions → *Preproducción (Cloudflare Workers)* → *Run workflow* en `develop`.
-
-Sin los secretos de Cloudflare, el workflow pasa las pruebas y no publica. Sin los de Strava, `pre` funciona y avisa de que esa importación no está disponible. Para cambiar un secreto, actualízalo en GitHub y vuelve a lanzar el workflow.
-
-### Probar enlaces de Strava y Garmin en pre
+### Qué probar en pre
 
 | Caso | Resultado esperado |
 | --- | --- |
-| `https://pre.gpx.sogra.es/api/status` | `{"strava":{"enabled":true,"connected":false}}` |
 | Subir un `.gpx`, arrastrarlo, abrir uno reciente | Igual que siempre |
-| Ruta de Strava sin conectar | Pide conectar y, al volver, importa sola ese enlace |
-| Ruta propia pública y ruta propia privada | Se importan con nombre, distancia y desnivel |
-| Ruta privada de otra persona o borrada | «No encuentra» o «no te deja ver», con la vía manual |
-| Cancelar en la pantalla de Strava, o desmarcar los permisos | Aviso de que falta el permiso |
-| Cuenta de Strava distinta de la que creó la aplicación | Strava la rechaza mientras esté en modo de un solo usuario |
-| Desconectar, o retirar el permiso desde Strava | El siguiente enlace vuelve a pedir conectar |
-| Actividad de Strava, enlace corto, otra web, texto suelto | Un aviso distinto en cada caso |
-| Ruta y actividad de Garmin | Pasos para descargar el GPX y botón para elegirlo |
+| Ruta pública de Garmin | Mismo nombre y distancia que en Garmin; el desnivel varía algo porque la app suaviza la altitud |
+| Ruta pública sin altitud | La altitud aparece como «estimado» |
+| Ruta privada, borrada o inexistente | «Garmin no encuentra esta ruta», con la vía manual |
+| Actividad de Garmin, enlace de Strava, otra web, texto suelto | Un aviso distinto en cada caso |
 | Sin conexión | Error al importar; las rutas recientes siguen abriéndose |
 | Ruta importada: meteo, sentido contrario, compartir, imagen | Igual que con un archivo |
 
 ## Alternativa: preproducción en una VM Linux
 
-Con Docker se sirve solo la web, sin el servicio de importación de enlaces.
+Con Docker se sirve solo la web; para los enlaces de Garmin, `ROUTE_IMPORT_URL` tiene que apuntar a un intermediario ya publicado.
 
 ### 1. Preparar la VM (una vez)
 
@@ -452,7 +419,7 @@ La lista completa, con sus valores por defecto, está comentada en [`.env.pro.ex
 | Meteo | `WEATHER_API_URL`, `WEATHER_API_KEY`, `WEATHER_MODELS`, `WEATHER_FORECAST_DAYS` |
 | Mapa | `MAP_TILE_URL`, `MAP_TILE_ATTRIBUTION`, `MAP_MAX_ZOOM` |
 | Cálculo | `ROUTE_SAMPLE_KM`, `ROUTE_MAX_SAMPLES`, `ROUTE_SEGMENT_M`, `GPX_MAX_FILE_MB` |
-| Importar enlaces | `ROUTE_IMPORT_URL` (vacío = solo archivos). Las del servicio están en [`.dev.vars.example`](.dev.vars.example) |
+| Enlaces de Garmin | `ROUTE_IMPORT_URL` (dirección del intermediario; vacío = solo archivos) |
 | Formulario | `DEFAULT_SPORT`, `BIKE_SPEED_KMH`, `RUN_PACE`, `BIKE_MARKER_KM`, `RUN_MARKER_KM` |
 | Mejor momento para salir | `BEST_START_STEP_MIN`, `TEMP_COMFORT_MIN`, `TEMP_COMFORT_MAX` |
 | Viento | `WIND_CALM_KMH`, `WIND_HEAD_ANGLE`, `WIND_TAIL_ANGLE` |

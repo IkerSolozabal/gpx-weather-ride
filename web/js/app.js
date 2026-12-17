@@ -159,7 +159,7 @@ function init() {
     state.routeLink = createRouteLink($('link-import'), {
       base: cfg.importApiUrl,
       onStart: hideMessage,
-      onGpx: (gpx) => loadGpx(gpx, ''),
+      onRoute: loadRoute,
       pickFile: () => els.file.click(),
     });
   }
@@ -226,34 +226,28 @@ async function loadFile(file) {
   } catch {
     return showMessage(t('err_read'));
   }
-  els.file.value = '';
-  const error = loadGpx(text, file.name.replace(/\.gpx$/i, ''));
-  if (error) showMessage(t(`err_${error}`));
+  let gpx;
+  try {
+    gpx = parseGpx(text);
+  } catch (err) {
+    return showMessage(err instanceof GpxError ? t(`err_${err.code}`) : t('err_read'));
+  } finally {
+    els.file.value = '';
+  }
+  return loadRoute({ points: gpx.points, name: gpx.name || file.name.replace(/\.gpx$/i, '') });
 }
 
-/**
- * Carga el texto de un GPX (de un archivo o de un enlace) como ruta actual.
- * @returns {string|null} Código de error si no se puede leer; en ese caso no cambia nada.
- */
-function loadGpx(text, fallbackName) {
-  let track;
-  let name;
-  try {
-    const gpx = parseGpx(text);
-    track = buildTrack(gpx.points);
-    name = gpx.name || fallbackName;
-  } catch (err) {
-    return err instanceof GpxError ? err.code : 'read';
-  }
-  state.track = track;
+/** Pone como ruta actual la de un archivo o la de un enlace. */
+async function loadRoute({ name, points }) {
+  state.track = buildTrack(points);
   state.routeName = name;
   state.reversed = false;
   setStops();
   // Una ruta nueva sustituye a la del enlace compartido.
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   showLoadedRoute();
-  fillElevation().then(rememberRoute);
-  return null;
+  await fillElevation();
+  rememberRoute();
 }
 
 /** GPX recibido con «Compartir» desde otra app: el service worker lo deja en la caché (ver sw.js). */

@@ -10,7 +10,7 @@ WEATHER_ORIGIN=$(printf '%s' "$WEATHER_API_URL" | sed -E 's#^(https?://[^/?#]+).
 # Origen de las teselas del mapa ({s}. → *.): el service worker las guarda para usarlas sin conexión.
 : "${MAP_TILE_URL:=https://tile.openstreetmap.org/{z}/{x}/{y}.png}"
 TILE_ORIGIN=$(printf '%s' "$MAP_TILE_URL" | sed -E -e 's#^(https?://[^/?#]+).*#\1#' -e 's#\{s\}#*#')
-# Servicio de importación de enlaces: con ruta relativa (../api/) ya lo cubre 'self'.
+# Intermediario para los enlaces de Garmin: con ruta relativa (../api/) ya lo cubre 'self'.
 case "${ROUTE_IMPORT_URL:-}" in
   http*) IMPORT_ORIGIN=$(printf '%s' "$ROUTE_IMPORT_URL" | sed -E 's#^(https?://[^/?#]+).*#\1#') ;;
   *) IMPORT_ORIGIN= ;;

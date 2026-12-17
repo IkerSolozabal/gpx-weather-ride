@@ -46,6 +46,7 @@ const PRECACHE = [
   './js/lib/beststart.js',
   './js/lib/elevation.js',
   './js/lib/clock.js',
+  './js/lib/garmin.js',
   './js/lib/geo.js',
   './js/lib/gpx-export.js',
   './js/lib/gpx.js',
@@ -53,8 +54,6 @@ const PRECACHE = [
   './js/lib/pacing.js',
   './js/lib/plan.js',
   './js/lib/recent.js',
-  './js/lib/route-import.js',
-  './js/lib/route-url.js',
   './js/lib/share.js',
   './js/lib/tiles.js',
   './js/lib/timing.js',
@@ -156,7 +155,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (request.method !== 'GET') return;
-  // Servicio de importación: siempre a la red y sin guardar copia.
+  // Intermediario de Garmin: siempre a la red y sin guardar copia.
   if (url.href.startsWith(new URL('./api/', self.location).href)) return;
 
   if (url.origin === self.location.origin) {

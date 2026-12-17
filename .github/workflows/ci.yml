@@ -31,6 +31,8 @@ jobs:
         run: |
           npm install --omit=dev --no-audit --no-fund --no-package-lock
           node scripts/build-static.mjs
+      - name: Comprobar preproducción en el motor de Cloudflare Workers
+        run: node scripts/smoke-worker.mjs
 
   image:
     needs: test

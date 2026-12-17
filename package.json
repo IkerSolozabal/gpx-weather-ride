@@ -11,7 +11,6 @@
   "scripts": {
     "dev": "node scripts/dev-server.mjs",
     "build": "node scripts/build-static.mjs",
-    "dev:pre": "npm run build && npx wrangler@4.175.0 dev",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {

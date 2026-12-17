@@ -40,7 +40,7 @@ export const DEFAULTS = Object.freeze({
 
   maxFileMb: 10,
 
-  importApiUrl: '', // servicio que lee enlaces de Strava y Garmin (server/); vacío: solo archivos
+  importApiUrl: '', // intermediario para enlaces de Garmin (server/worker.js); vacío: solo archivos
 });
 
 const NUMERIC = Object.keys(DEFAULTS).filter((k) => typeof DEFAULTS[k] === 'number');
