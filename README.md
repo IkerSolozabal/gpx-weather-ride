@@ -12,7 +12,7 @@ Es una web estática: el GPX se procesa en el navegador y nunca se sube a ningú
 | Entorno | Dominio | Rama | Dónde se ejecuta |
 | --- | --- | --- | --- |
 | Producción | `gpx.sogra.es` | `main` | GitHub Pages (workflow `pages.yml`) |
-| Preproducción | `pre.gpx.sogra.es` | `develop` | Docker en la VM, imagen `ghcr.io/ikersolozabal/gpx-weather-ride:pre` |
+| Preproducción | `pre.gpx.sogra.es` | `develop` | Cloudflare Workers (workflow `pre.yml`) |
 
 ## Páginas
 
@@ -85,15 +85,11 @@ Cuando la importación automática no es posible, la app enseña los pasos para 
 
 ### Probarlo en local
 
-`npm run dev` ya incluye el servicio en `/api/`. Para conectar Strava, arráncalo con sus variables (Strava admite `localhost` como vuelta):
-
-```bash
-STRAVA_CLIENT_ID=… STRAVA_CLIENT_SECRET=… IMPORT_SESSION_SECRET=$(openssl rand -hex 32) npm run dev
-```
+`npm run dev` ya incluye el servicio en `/api/`; las variables `STRAVA_*` e `IMPORT_SESSION_SECRET` se leen del entorno (Strava admite `localhost` como vuelta). Para probarlo igual que en Cloudflare, copia `.dev.vars.example` como `.dev.vars` y ejecuta `ROUTE_IMPORT_URL=../api/ npm run dev:pre`.
 
 ### Llevarlo a producción
 
-GitHub Pages no puede ejecutar el servicio, así que `gpx.sogra.es` sigue admitiendo solo archivos mientras `ROUTE_IMPORT_URL` esté vacía. Para activarlo: otra copia del servicio en la VM con su propio subdominio (por ejemplo `api.gpx.sogra.es`), `IMPORT_APP_URL=https://gpx.sogra.es/app/`, `IMPORT_PUBLIC_URL=https://api.gpx.sogra.es/api/` y la variable del repositorio `ROUTE_IMPORT_URL` con esa misma dirección. Tiene que colgar de `sogra.es` para que el navegador envíe la cookie.
+GitHub Pages no puede ejecutar el servicio, así que `gpx.sogra.es` sigue admitiendo solo archivos mientras `ROUTE_IMPORT_URL` esté vacía. Para activarlo: otro Worker con su propio subdominio (por ejemplo `api.gpx.sogra.es`), `IMPORT_APP_URL=https://gpx.sogra.es/app/`, `IMPORT_PUBLIC_URL=https://api.gpx.sogra.es/api/` y la variable del repositorio `ROUTE_IMPORT_URL` con esa misma dirección. Tiene que colgar de `sogra.es` para que el navegador envíe la cookie.
 
 ## Rutas recientes
 
@@ -207,7 +203,8 @@ web/                    La web que se sirve (HTML, CSS y módulos JS, sin compil
     ├── i18n.js         Textos en español e inglés (portada y app)
     ├── lib/            Lógica pura y testeada: GPX, geometría, tiempos, meteo, viento, plan
     └── ui/             Mapa (Leaflet), perfil (SVG) y formato
-server/                 Servicio que convierte enlaces de Strava y Garmin en GPX (opcional)
+server/                 Servicio que convierte enlaces de Strava y Garmin en GPX (worker.js: entrada en Cloudflare)
+wrangler.jsonc          Preproducción en Cloudflare Workers
 test/                   Tests con node --test (sin dependencias)
 scripts/                Servidor de desarrollo y generador de la web estática (GitHub Pages)
 docker/                 Plantilla de nginx y scripts que generan config.js al arrancar
@@ -232,9 +229,9 @@ No hay paso de compilación: editas `web/` y recargas. Para probar otra configur
 ## Flujo de ramas
 
 1. Trabaja en una rama a partir de `develop` (`feat/...`, `fix/...`) y abre un PR hacia `develop`.
-2. Al fusionar en `develop`, GitHub Actions pasa los tests y publica la imagen `:pre`.
-3. En la VM: `docker compose pull web-pre import-pre && docker compose up -d web-pre import-pre` → revísalo en `pre.gpx.sogra.es`.
-4. Cuando esté bien, PR de `develop` a `main`. Al fusionar, el workflow **Producción (GitHub Pages)** pasa los tests y publica la web en `gpx.sogra.es`. No hay que tocar nada en la VM.
+2. Al fusionar en `develop`, el workflow **Preproducción (Cloudflare Workers)** pasa los tests y publica la web y el servicio de importación.
+3. Revísalo en `pre.gpx.sogra.es`.
+4. Cuando esté bien, PR de `develop` a `main`. Al fusionar, el workflow **Producción (GitHub Pages)** pasa los tests y publica la web en `gpx.sogra.es`.
 
 Cada imagen de Docker se publica también con la etiqueta `sha-<commit>`, para volver a una versión anterior fijando `PRE_IMAGE` en `.env`. La versión desplegada (rama@commit) aparece al pie de la página.
 
@@ -256,7 +253,7 @@ GitHub Pages en repositorios privados necesita un plan de pago; con el plan grat
 
 Ya no hay `.env.pro`: se usan las **variables del repositorio** (Settings → Secrets and variables → Actions → pestaña *Variables*), con los mismos nombres que [`.env.pro.example`](.env.pro.example), por ejemplo `BIKE_SPEED_KMH=27`. Un cambio de variable se aplica en la siguiente publicación (merge a `main` o *Run workflow*).
 
-Diferencias con Docker: GitHub Pages no permite cabeceras HTTP propias, así que la CSP va como `<meta>` en el HTML, y la no indexación de pre no aplica porque pre sigue en la VM.
+Diferencias con Docker: GitHub Pages no permite cabeceras HTTP propias, así que la CSP va como `<meta>` en el HTML, y la no indexación de pre no aplica.
 
 ### Buscadores
 
@@ -268,7 +265,47 @@ Para darla de alta en Google: [Search Console](https://search.google.com/search-
 
 La CI sigue publicando la imagen `:latest` desde `main`. Si algún día quieres volver a servir producción desde la VM, levanta el servicio `web` de `compose.yml` y apunta `gpx.sogra.es` al puerto 8080.
 
-## Preproducción en la VM Linux
+## Preproducción en Cloudflare Workers
+
+Cloudflare sirve `dist/` y ejecuta el servicio de importación en `/api/`, en el plan gratuito y sin servidor propio. No toca `gpx.sogra.es`. La configuración está en `wrangler.jsonc`. GitHub Pages no sirve para `pre`: solo admite un dominio por repositorio y no ejecuta código.
+
+### Configurar una vez
+
+1. **DNS:** en Cloudflare, borra cualquier registro de `pre.gpx.sogra.es`. Al publicar, Cloudflare crea el registro y el certificado; si existe un `CNAME`, la publicación falla.
+2. **Token de Cloudflare:** [API tokens](https://dash.cloudflare.com/?to=/:account/api-tokens) → *Create Token* → **Edit Cloudflare Workers**, limitado a tu cuenta y a la zona `sogra.es`.
+3. **Secretos en GitHub** (Settings → Secrets and variables → Actions → *Secrets*):
+
+   | Secreto | Valor |
+   | --- | --- |
+   | `CLOUDFLARE_API_TOKEN` | El token del paso 2 |
+   | `CLOUDFLARE_ACCOUNT_ID` | El identificador de tu cuenta de Cloudflare |
+   | `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET` | Opcionales. De <https://www.strava.com/settings/api>, con *Authorization Callback Domain* `pre.gpx.sogra.es` |
+   | `IMPORT_SESSION_SECRET` | Obligatorio con Strava. Cifra la cookie de sesión: 32 caracteres aleatorios o más |
+
+4. **Publicar:** merge en `develop`, o Actions → *Preproducción (Cloudflare Workers)* → *Run workflow* en `develop`.
+
+Sin los secretos de Cloudflare, el workflow pasa las pruebas y no publica. Sin los de Strava, `pre` funciona y avisa de que esa importación no está disponible. Para cambiar un secreto, actualízalo en GitHub y vuelve a lanzar el workflow.
+
+### Probar enlaces de Strava y Garmin en pre
+
+| Caso | Resultado esperado |
+| --- | --- |
+| `https://pre.gpx.sogra.es/api/status` | `{"strava":{"enabled":true,"connected":false}}` |
+| Subir un `.gpx`, arrastrarlo, abrir uno reciente | Igual que siempre |
+| Ruta de Strava sin conectar | Pide conectar y, al volver, importa sola ese enlace |
+| Ruta propia pública y ruta propia privada | Se importan con nombre, distancia y desnivel |
+| Ruta privada de otra persona o borrada | «No encuentra» o «no te deja ver», con la vía manual |
+| Cancelar en la pantalla de Strava, o desmarcar los permisos | Aviso de que falta el permiso |
+| Cuenta de Strava distinta de la que creó la aplicación | Strava la rechaza mientras esté en modo de un solo usuario |
+| Desconectar, o retirar el permiso desde Strava | El siguiente enlace vuelve a pedir conectar |
+| Actividad de Strava, enlace corto, otra web, texto suelto | Un aviso distinto en cada caso |
+| Ruta y actividad de Garmin | Pasos para descargar el GPX y botón para elegirlo |
+| Sin conexión | Error al importar; las rutas recientes siguen abriéndose |
+| Ruta importada: meteo, sentido contrario, compartir, imagen | Igual que con un archivo |
+
+## Alternativa: preproducción en una VM Linux
+
+Con Docker se sirve solo la web, sin el servicio de importación de enlaces.
 
 ### 1. Preparar la VM (una vez)
 
@@ -282,10 +319,7 @@ git clone -b develop https://github.com/IkerSolozabal/gpx-weather-ride.git /opt/
 cd /opt/gpx-weather-ride
 cp .env.example .env            # puertos e imágenes
 cp .env.pre.example .env.pre    # configuración de preproducción
-cp .env.import.example .env.import-pre && chmod 600 .env.import-pre   # credenciales de Strava
 ```
-
-Si la VM ya estaba montada: `git pull`, añade `ROUTE_IMPORT_URL=../api/` a tu `.env.pre` y crea `.env.import-pre`.
 
 En la VM solo hacen falta `compose.yml` y los `.env`: el código va dentro de la imagen.
 
@@ -293,7 +327,7 @@ Si el proxy inverso está en otra máquina (por ejemplo, el Synology), pon `PRE_
 
 ### 3. Acceso a las imágenes de GHCR
 
-Las imágenes se publican en `ghcr.io/ikersolozabal/gpx-weather-ride` y `…/gpx-weather-ride-import` (son dos paquetes: repite el ajuste en cada uno). Elige una opción:
+Las imágenes se publican en `ghcr.io/ikersolozabal/gpx-weather-ride`. Elige una opción:
 
 - **Hacer público el paquete** (lo más sencillo): GitHub → tu perfil → Packages → `gpx-weather-ride` → Package settings → Change visibility → Public.
 - **Mantenerlo privado** e iniciar sesión en la VM con un token personal (classic) con permiso `read:packages`:
@@ -304,14 +338,11 @@ Las imágenes se publican en `ghcr.io/ikersolozabal/gpx-weather-ride` y `…/gpx
 ### 4. Arrancar y actualizar
 
 ```bash
-docker compose pull web-pre import-pre
-docker compose up -d web-pre import-pre
-docker compose ps                    # los dos deben salir "healthy"
-curl -s localhost:8081/healthz       # ok
-curl -s localhost:8081/api/status    # {"strava":{"enabled":true,"connected":false}}
+docker compose pull web-pre
+docker compose up -d web-pre
+docker compose ps                 # debe salir "healthy"
+curl -s localhost:8081/healthz    # ok
 ```
-
-Los dos son independientes: si `import-pre` no está, la web funciona y solo falla la importación por enlace.
 
 Para actualizar tras un merge en `develop`, repite `pull` y `up -d`.
 
@@ -320,35 +351,15 @@ Para actualizar tras un merge en `develop`, repite `pull` y `up -d`.
 - **Synology (DSM):** Panel de control → Portal de inicio de sesión → Avanzado → Proxy inverso. Origen `HTTPS` · `pre.gpx.sogra.es` · `443` → destino `HTTP` · IP de la VM · `8081`. Asigna el certificado de Let's Encrypt de `pre.gpx.sogra.es`. Recomendado: un perfil de control de acceso que solo permita tu IP.
 - **Caddy en la VM:** copia `deploy/Caddyfile.example` a `/etc/caddy/Caddyfile` y ejecuta `sudo systemctl reload caddy`.
 
-### 6. Probar enlaces de Strava y Garmin en pre
-
-1. En <https://www.strava.com/settings/api> crea una aplicación con *Authorization Callback Domain* `pre.gpx.sogra.es`.
-2. Rellena `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET` e `IMPORT_SESSION_SECRET` en `.env.import-pre` y ejecuta `docker compose up -d import-pre`.
-3. Abre `https://pre.gpx.sogra.es/app/` y comprueba:
-
-| Caso | Resultado esperado |
-| --- | --- |
-| Subir un `.gpx`, arrastrarlo, abrir uno reciente | Igual que siempre |
-| Ruta de Strava sin conectar | Pide conectar y, al volver, importa sola ese enlace |
-| Ruta propia pública y ruta propia privada | Se importan con nombre, distancia y desnivel |
-| Ruta privada de otra persona o borrada | «No encuentra» o «no te deja ver», con la vía manual |
-| Cancelar en la pantalla de Strava, o desmarcar los permisos | Aviso de que falta el permiso |
-| Cuenta de Strava distinta de la que creó la aplicación | Strava la rechaza mientras esté en modo de un solo usuario |
-| Desconectar, o retirar el permiso desde Strava | El siguiente enlace vuelve a pedir conectar |
-| Actividad de Strava, enlace corto, otra web, texto suelto | Un aviso distinto en cada caso |
-| Ruta y actividad de Garmin | Pasos para descargar el GPX y botón para elegirlo |
-| Parar el servicio (`docker compose stop import-pre`) | Error al importar; los archivos siguen funcionando |
-| Ruta importada: meteo, sentido contrario, compartir, imagen | Igual que con un archivo |
-
 ### Alternativa: compilar en la VM sin GHCR
 
 ```bash
 git clone -b develop https://github.com/IkerSolozabal/gpx-weather-ride.git /opt/gpx-pre
 cd /opt/gpx-pre && cp .env.example .env && cp .env.pre.example .env.pre
-docker compose -f compose.yml -f compose.build.yml up -d --build web-pre import-pre
+docker compose -f compose.yml -f compose.build.yml up -d --build web-pre
 
 # Actualizar
-git pull && docker compose -f compose.yml -f compose.build.yml up -d --build web-pre import-pre
+git pull && docker compose -f compose.yml -f compose.build.yml up -d --build web-pre
 ```
 
 ## Configuración de producción
@@ -441,13 +452,13 @@ La lista completa, con sus valores por defecto, está comentada en [`.env.pro.ex
 | Meteo | `WEATHER_API_URL`, `WEATHER_API_KEY`, `WEATHER_MODELS`, `WEATHER_FORECAST_DAYS` |
 | Mapa | `MAP_TILE_URL`, `MAP_TILE_ATTRIBUTION`, `MAP_MAX_ZOOM` |
 | Cálculo | `ROUTE_SAMPLE_KM`, `ROUTE_MAX_SAMPLES`, `ROUTE_SEGMENT_M`, `GPX_MAX_FILE_MB` |
-| Importar enlaces | `ROUTE_IMPORT_URL` (vacío = solo archivos). En el servicio, ver [`.env.import.example`](.env.import.example): `IMPORT_APP_URL`, `IMPORT_PUBLIC_URL`, `IMPORT_SESSION_SECRET`, `IMPORT_TIMEOUT_S`, `STRAVA_*`, `GARMIN_*` |
+| Importar enlaces | `ROUTE_IMPORT_URL` (vacío = solo archivos). Las del servicio están en [`.dev.vars.example`](.dev.vars.example) |
 | Formulario | `DEFAULT_SPORT`, `BIKE_SPEED_KMH`, `RUN_PACE`, `BIKE_MARKER_KM`, `RUN_MARKER_KM` |
 | Mejor momento para salir | `BEST_START_STEP_MIN`, `TEMP_COMFORT_MIN`, `TEMP_COMFORT_MAX` |
 | Viento | `WIND_CALM_KMH`, `WIND_HEAD_ANGLE`, `WIND_TAIL_ANGLE` |
 | Seguridad | `CSP_EXTRA_CONNECT` |
 | Solo GitHub Pages | `SITE_URL` (por defecto `https://gpx.sogra.es`, para canonical y sitemap), `PAGES_CNAME` (opcional, escribe el archivo `CNAME`) |
-| Compose (`.env`) | `PRO_BIND`, `PRO_PORT`, `PRE_BIND`, `PRE_PORT`, `PRO_IMAGE`, `PRE_IMAGE`, `PRE_IMPORT_IMAGE` |
+| Compose (`.env`) | `PRO_BIND`, `PRO_PORT`, `PRE_BIND`, `PRE_PORT`, `PRO_IMAGE`, `PRE_IMAGE` |
 
 `APP_ENV` lo fija `compose.yml` (`pro` o `pre`). En `pre` se muestra una franja de aviso, el título lleva "(pre)" y la web no se indexa (`X-Robots-Tag` y `robots.txt`).
 

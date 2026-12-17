@@ -3,6 +3,7 @@
  * y el navegador no puede leer los tokens.
  */
 
+import { Buffer } from 'node:buffer';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 
 const keyFrom = (secret) => createHash('sha256').update(secret).digest();

@@ -7,9 +7,11 @@
  *   GET  strava/callback   Vuelta de Strava; redirige a la app con ?strava=ok|denied|error
  *   POST strava/logout     Retira el permiso y borra la cookie
  *
+ * Es una función de Request a Response: la usan worker.js (Cloudflare) y scripts/dev-server.mjs.
  * No guarda ni registra enlaces, rutas ni tokens.
  */
 
+import { Buffer } from 'node:buffer';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { parseRouteUrl, RouteUrlError } from '../web/js/lib/route-url.js';
 import { garminGpx } from './garmin.js';
@@ -25,7 +27,7 @@ const MAX_REQUEST = 4096;
 async function readJson(req) {
   let size = 0;
   const chunks = [];
-  for await (const chunk of req) {
+  for await (const chunk of req.body ?? []) {
     size += chunk.length;
     if (size > MAX_REQUEST) throw new ImportError('invalid', 400);
     chunks.push(chunk);
@@ -42,110 +44,124 @@ function same(a, b) {
   return x.length > 0 && x.length === y.length && timingSafeEqual(x, y);
 }
 
-export function createHandler(cfg, fetchImpl = globalThis.fetch) {
+const json = (status, body) => Response.json(body, { status });
+
+/** @returns {(req: Request) => Promise<Response>} */
+export function createHandler(cfg, fetchImpl = (...args) => fetch(...args)) {
   const deps = { cfg, fetchImpl };
   const appOrigin = new URL(cfg.appUrl).origin;
   const cookieOpts = { path: cfg.basePath, secure: cfg.secureCookies };
   const setSession = (session) => cookie(SESSION, seal(session, cfg.secret), { ...cookieOpts, maxAge: SESSION_AGE });
   const clear = (name) => cookie(name, '', { ...cookieOpts, maxAge: 0 });
-  const sessionOf = (req) => (cfg.strava.enabled ? unseal(readCookie(req.headers.cookie, SESSION), cfg.secret) : null);
+  const cookieOf = (req, name) => readCookie(req.headers.get('cookie'), name);
+  const sessionOf = (req) => (cfg.strava.enabled ? unseal(cookieOf(req, SESSION), cfg.secret) : null);
 
-  const json = (res, status, body) => res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(body));
-  const backToApp = (res, result, cookies) => {
+  const withCookies = (res, ...cookies) => {
+    for (const c of cookies) res.headers.append('Set-Cookie', c);
+    return res;
+  };
+  const redirect = (url) => new Response(null, { status: 302, headers: { Location: url } });
+  const errorResponse = (err) => {
+    if (err instanceof ImportError) return json(err.status, { error: err.code });
+    console.error(err);
+    return json(500, { error: 'upstream' });
+  };
+  const gpxResponse = (gpx) => new Response(gpx, { headers: { 'Content-Type': 'application/gpx+xml; charset=utf-8' } });
+  const backToApp = (result, ...cookies) => {
     const u = new URL(cfg.appUrl);
     u.searchParams.set('strava', result);
-    res.writeHead(302, { Location: u.href, 'Set-Cookie': cookies }).end();
+    return withCookies(redirect(u.href), ...cookies);
   };
 
-  async function route(req, res) {
+  async function stravaRoute(req, target) {
+    if (!cfg.strava.enabled) throw new ImportError('not_configured', 501);
+    const session = sessionOf(req);
+    if (!session) throw new ImportError('auth_required', 401);
+    let renewed = [];
+    try {
+      const fresh = await freshSession(session, deps);
+      // Strava invalida el refresh token anterior: la cookie se renueva aunque luego falle la ruta.
+      if (fresh !== session) renewed = [setSession(fresh)];
+      return withCookies(gpxResponse(await stravaGpx(target, fresh, deps)), ...renewed);
+    } catch (err) {
+      return withCookies(errorResponse(err), ...(err.code === 'auth_required' ? [clear(SESSION)] : renewed));
+    }
+  }
+
+  async function route(req) {
     let target;
     try {
       target = parseRouteUrl((await readJson(req))?.url);
     } catch (err) {
       throw err instanceof RouteUrlError ? new ImportError(err.code, 400) : err;
     }
-
-    let gpx;
-    if (target.provider === 'garmin') {
-      gpx = await garminGpx(target, deps);
-    } else {
-      if (!cfg.strava.enabled) throw new ImportError('not_configured', 501);
-      const session = sessionOf(req);
-      if (!session) throw new ImportError('auth_required', 401);
-      try {
-        const fresh = await freshSession(session, deps);
-        // Strava invalida el refresh token anterior: la cookie se renueva aunque luego falle la ruta.
-        if (fresh !== session) res.setHeader('Set-Cookie', setSession(fresh));
-        gpx = await stravaGpx(target, fresh, deps);
-      } catch (err) {
-        if (err.code === 'auth_required') res.setHeader('Set-Cookie', clear(SESSION));
-        throw err;
-      }
-    }
-    res.writeHead(200, { 'Content-Type': 'application/gpx+xml; charset=utf-8' }).end(gpx);
+    return target.provider === 'garmin' ? gpxResponse(await garminGpx(target, deps)) : stravaRoute(req, target);
   }
 
-  function login(res) {
-    if (!cfg.strava.enabled) return backToApp(res, 'error', []);
+  function login() {
+    if (!cfg.strava.enabled) return backToApp('error');
     const state = randomBytes(24).toString('base64url');
-    res.writeHead(302, { Location: authorizeUrl(cfg, state), 'Set-Cookie': cookie(STATE, state, { ...cookieOpts, maxAge: 600 }) }).end();
+    return withCookies(redirect(authorizeUrl(cfg, state)), cookie(STATE, state, { ...cookieOpts, maxAge: 600 }));
   }
 
-  async function callback(req, res, query) {
+  async function callback(req, query) {
     const done = clear(STATE);
-    if (!cfg.strava.enabled || !same(query.get('state') || '', readCookie(req.headers.cookie, STATE))) return backToApp(res, 'error', [done]);
+    if (!cfg.strava.enabled || !same(query.get('state') || '', cookieOf(req, STATE))) return backToApp('error', done);
     const scope = (query.get('scope') || '').split(/[\s,]+/);
     // Ha cancelado, o ha desmarcado el permiso de lectura: sin él no se pueden leer rutas.
-    if (query.get('error') || !scope.some((s) => s === 'read' || s === 'read_all')) return backToApp(res, 'denied', [done]);
+    if (query.get('error') || !scope.some((s) => s === 'read' || s === 'read_all')) return backToApp('denied', done);
     try {
-      backToApp(res, 'ok', [done, setSession(await exchangeCode(query.get('code') || '', deps))]);
+      return backToApp('ok', done, setSession(await exchangeCode(query.get('code') || '', deps)));
     } catch {
-      backToApp(res, 'error', [done]);
+      return backToApp('error', done);
     }
   }
 
-  async function logout(req, res) {
+  async function logout(req) {
     const session = sessionOf(req);
     // Si Strava no responde se borra la cookie igualmente.
     if (session) await revoke(session, deps).catch(() => {});
-    res.writeHead(204, { 'Set-Cookie': clear(SESSION) }).end();
+    return withCookies(new Response(null, { status: 204 }), clear(SESSION));
   }
 
-  return async (req, res) => {
-    const url = new URL(req.url, 'http://x');
+  function dispatch(req, origin) {
+    const url = new URL(req.url);
     const path = url.pathname.startsWith(cfg.basePath) ? url.pathname.slice(cfg.basePath.length) : null;
-    const { origin } = req.headers;
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Vary', 'Origin');
-    if (origin === appOrigin) {
-      // Solo hace falta si la web está en otro dominio (GitHub Pages).
-      res.setHeader('Access-Control-Allow-Origin', appOrigin);
-      res.setHeader('Access-Control-Allow-Credentials', 'true');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204 });
+    if (req.method === 'POST' && origin !== appOrigin) return json(403, { error: 'forbidden' });
+    switch (`${req.method} ${path}`) {
+      case 'GET status':
+        return json(200, { strava: { enabled: cfg.strava.enabled, connected: Boolean(sessionOf(req)) } });
+      case 'POST route':
+        return route(req);
+      case 'GET strava/login':
+        return login();
+      case 'GET strava/callback':
+        return callback(req, url.searchParams);
+      case 'POST strava/logout':
+        return logout(req);
+      default:
+        return json(404, { error: 'not_found' });
     }
+  }
+
+  return async (req) => {
+    const origin = req.headers.get('origin');
+    let res;
     try {
-      if (req.method === 'OPTIONS') return res.writeHead(204).end();
-      if (req.method === 'POST' && origin !== appOrigin) return json(res, 403, { error: 'forbidden' });
-      switch (`${req.method} ${path}`) {
-        case 'GET healthz':
-          return res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok\n');
-        case 'GET status':
-          return json(res, 200, { strava: { enabled: cfg.strava.enabled, connected: Boolean(sessionOf(req)) } });
-        case 'POST route':
-          return await route(req, res);
-        case 'GET strava/login':
-          return login(res);
-        case 'GET strava/callback':
-          return await callback(req, res, url.searchParams);
-        case 'POST strava/logout':
-          return await logout(req, res);
-        default:
-          return json(res, 404, { error: 'not_found' });
-      }
+      res = await dispatch(req, origin);
     } catch (err) {
-      if (!(err instanceof ImportError)) console.error(err);
-      if (res.headersSent) return res.destroy();
-      return err instanceof ImportError ? json(res, err.status, { error: err.code }) : json(res, 500, { error: 'upstream' });
+      res = errorResponse(err);
     }
+    res.headers.set('Cache-Control', 'no-store');
+    res.headers.set('X-Content-Type-Options', 'nosniff');
+    res.headers.set('Vary', 'Origin');
+    if (origin === appOrigin) {
+      // Solo hace falta si la web está en otro dominio (producción en GitHub Pages).
+      res.headers.set('Access-Control-Allow-Origin', appOrigin);
+      res.headers.set('Access-Control-Allow-Credentials', 'true');
+      res.headers.set('Access-Control-Allow-Headers', 'Content-Type');
+    }
+    return res;
   };
 }

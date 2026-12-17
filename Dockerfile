@@ -23,20 +23,7 @@ COPY server ./server
 COPY docker/entrypoint ./docker/entrypoint
 RUN npm test && touch /app/.tests-ok
 
-# --- Servicio de importación de enlaces (docker build --target import) ---
-FROM node:22-alpine AS import
-WORKDIR /app
-COPY package.json ./
-COPY server ./server
-# Reconoce los enlaces con el mismo módulo que el navegador.
-COPY web/js/lib/route-url.js ./web/js/lib/route-url.js
-COPY --from=test /app/.tests-ok /tmp/.tests-ok
-ENV NODE_ENV=production PORT=8787
-USER node
-EXPOSE 8787
-CMD ["node", "server/index.js"]
-
-# --- Etapa 3: nginx sirviendo la web estática (la última: es la que se construye por defecto) ---
+# --- Etapa 3: nginx sirviendo la web estática ---
 FROM nginx:stable-alpine AS runtime
 
 # Versión que se muestra en el pie (la rellena la CI con la rama y el commit).

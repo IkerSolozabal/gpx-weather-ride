@@ -1,0 +1,19 @@
+# Variables del servicio que lee enlaces de Strava y Garmin (server/), para `npm run dev:pre`.
+# Copia como .dev.vars (no se sube a Git). En preproducción los secretos van en GitHub (ver README).
+IMPORT_APP_URL=http://localhost:8787/app/
+
+# https://www.strava.com/settings/api (hace falta una suscripción). Vacío = sin Strava.
+STRAVA_CLIENT_ID=
+STRAVA_CLIENT_SECRET=
+# Cifra la cookie de sesión. Mínimo 32 caracteres: openssl rand -hex 32
+IMPORT_SESSION_SECRET=
+
+# Garmin no tiene API pública para esto. Solo si tienes una dirección autorizada que devuelva el GPX, con {id}.
+# GARMIN_COURSE_GPX_URL=
+# GARMIN_ACTIVITY_GPX_URL=
+
+# STRAVA_API_URL=https://www.strava.com/api/v3
+# STRAVA_OAUTH_URL=https://www.strava.com/oauth
+# IMPORT_PUBLIC_URL=
+# GPX_MAX_FILE_MB=10
+# IMPORT_TIMEOUT_S=15

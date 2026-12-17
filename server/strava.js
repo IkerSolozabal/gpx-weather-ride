@@ -3,6 +3,7 @@
  * le deja ver a ella: los términos de la API no permiten enseñar a otros los datos de una cuenta.
  */
 
+import { Buffer } from 'node:buffer';
 import { ImportError, readGpx, request } from './upstream.js';
 
 /** read: rutas públicas; read_all: también las privadas propias. */

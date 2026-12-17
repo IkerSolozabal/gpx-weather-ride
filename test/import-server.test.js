@@ -1,6 +1,5 @@
-import { after, test } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
 
 import { createHandler } from '../server/app.js';
 import { loadServerConfig } from '../server/config.js';
@@ -17,21 +16,15 @@ const GARMIN = { ...ENV, GARMIN_COURSE_GPX_URL: 'https://garmin.example/course/{
 const STRAVA_LINK = 'https://www.strava.com/routes/3141592653589793238';
 const GARMIN_LINK = 'https://connect.garmin.com/modern/course/77';
 
-const servers = [];
-after(() => servers.forEach((s) => s.close()));
-
-/** Arranca el servicio con un fetch falso; `calls` recoge lo que se pide fuera. */
-async function start(upstream = () => new Response('', { status: 500 }), env = ENV) {
+/** El servicio con un fetch falso; `calls` recoge lo que se pide fuera. */
+function start(upstream = () => new Response('', { status: 500 }), env = ENV) {
   const calls = [];
   const fake = async (url, init) => {
     calls.push({ url, init });
     return upstream(url, init);
   };
-  const server = createServer(createHandler(loadServerConfig(env), fake));
-  servers.push(server);
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const base = `http://127.0.0.1:${server.address().port}/api/`;
-  const call = (path, { cookie = '', origin = APP, ...init } = {}) => fetch(base + path, { redirect: 'manual', ...init, headers: { cookie, ...(origin && { origin }), ...init.headers } });
+  const handle = createHandler(loadServerConfig(env), fake);
+  const call = (path, { cookie = '', origin = APP, ...init } = {}) => handle(new Request(`${APP}/api/${path}`, { ...init, headers: { cookie, ...(origin && { origin }) } }));
   const route = (url, opts) => call('route', { method: 'POST', body: JSON.stringify({ url }), ...opts });
   return { calls, call, route };
 }
@@ -44,7 +37,7 @@ const sealed = (res) => {
 };
 
 test('importa una ruta de Strava con la cuenta de quien la pide', async () => {
-  const { calls, route } = await start(() => new Response(GPX));
+  const { calls, route } = start(() => new Response(GPX));
   const res = await route(STRAVA_LINK, { cookie: session() });
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('cache-control'), 'no-store');
@@ -55,7 +48,7 @@ test('importa una ruta de Strava con la cuenta de quien la pide', async () => {
 });
 
 test('sin conectar, con cookie manipulada o con permiso retirado pide conectar Strava', async () => {
-  const { calls, route } = await start(() => new Response('', { status: 401 }));
+  const { calls, route } = start(() => new Response('', { status: 401 }));
   assert.deepEqual(await errorOf(await route(STRAVA_LINK)), [401, 'auth_required']);
   assert.deepEqual(await errorOf(await route(STRAVA_LINK, { cookie: 'gwr_strava=manipulada' })), [401, 'auth_required']);
   assert.equal(calls.length, 0);
@@ -65,7 +58,7 @@ test('sin conectar, con cookie manipulada o con permiso retirado pide conectar S
 });
 
 test('renueva el token a punto de caducar y guarda el nuevo aunque la ruta falle', async () => {
-  const { calls, route } = await start((url) =>
+  const { calls, route } = start((url) =>
     url.endsWith('/oauth/token') ? Response.json({ access_token: 'A2', refresh_token: 'R2', expires_at: Date.now() / 1000 + 21600 }) : new Response('', { status: 404 }),
   );
   const res = await route(STRAVA_LINK, { cookie: session(0.5) });
@@ -77,17 +70,17 @@ test('renueva el token a punto de caducar y guarda el nuevo aunque la ruta falle
 
 test('traduce los fallos de Strava', async () => {
   for (const [status, expected] of [[403, 'forbidden'], [404, 'not_found'], [429, 'rate_limit'], [500, 'upstream']]) {
-    const { route } = await start(() => new Response('', { status }));
+    const { route } = start(() => new Response('', { status }));
     assert.equal((await errorOf(await route(STRAVA_LINK, { cookie: session() })))[1], expected);
   }
-  const timeout = await start(() => Promise.reject(new DOMException('', 'TimeoutError')));
+  const timeout = start(() => Promise.reject(new DOMException('', 'TimeoutError')));
   assert.deepEqual(await errorOf(await timeout.route(STRAVA_LINK, { cookie: session() })), [504, 'timeout']);
-  const big = await start(() => new Response('x'.repeat(1_200_000)), { ...ENV, GPX_MAX_FILE_MB: '1' });
+  const big = start(() => new Response('x'.repeat(1_200_000)), { ...ENV, GPX_MAX_FILE_MB: '1' });
   assert.deepEqual(await errorOf(await big.route(STRAVA_LINK, { cookie: session() })), [413, 'too_big']);
 });
 
 test('conectar Strava: comprueba el state y deja la sesión en una cookie que el navegador no lee', async () => {
-  const { calls, call } = await start(() => Response.json({ access_token: 'A', refresh_token: 'R', expires_at: 2e9 }));
+  const { calls, call } = start(() => Response.json({ access_token: 'A', refresh_token: 'R', expires_at: 2e9 }));
   const login = await call('strava/login');
   const to = new URL(login.headers.get('location'));
   assert.equal(to.origin + to.pathname, 'https://www.strava.com/oauth/authorize');
@@ -115,7 +108,7 @@ test('conectar Strava: comprueba el state y deja la sesión en una cookie que el
 });
 
 test('status y desconectar', async () => {
-  const { calls, call } = await start(() => new Response('{}'));
+  const { calls, call } = start(() => new Response('{}'));
   assert.deepEqual(await (await call('status')).json(), { strava: { enabled: true, connected: false } });
   assert.deepEqual(await (await call('status', { cookie: session() })).json(), { strava: { enabled: true, connected: true } });
   const res = await call('strava/logout', { method: 'POST', cookie: session() });
@@ -125,13 +118,13 @@ test('status y desconectar', async () => {
 });
 
 test('Garmin: sin dirección configurada no se consulta nada', async () => {
-  const { calls, route } = await start();
+  const { calls, route } = start();
   assert.deepEqual(await errorOf(await route(GARMIN_LINK)), [501, 'not_configured']);
   assert.equal(calls.length, 0);
 });
 
 test('Garmin: usa la dirección configurada y reconoce los bloqueos', async () => {
-  const ok = await start(() => new Response(GPX), GARMIN);
+  const ok = start(() => new Response(GPX), GARMIN);
   assert.equal((await ok.route(GARMIN_LINK)).status, 200);
   assert.equal(ok.calls[0].url, 'https://garmin.example/course/77.gpx');
   for (const [make, expected] of [
@@ -141,13 +134,13 @@ test('Garmin: usa la dirección configurada y reconoce los bloqueos', async () =
     [() => new Response('{}'), 'bad_gpx'],
     [() => new Response('', { status: 404 }), 'not_found'],
   ]) {
-    const { route } = await start(make, GARMIN);
+    const { route } = start(make, GARMIN);
     assert.equal((await errorOf(await route(GARMIN_LINK)))[1], expected);
   }
 });
 
 test('rechaza peticiones de otras webs, enlaces no admitidos y cuerpos raros', async () => {
-  const { calls, call, route } = await start(() => new Response(GPX), GARMIN);
+  const { calls, call, route } = start(() => new Response(GPX), GARMIN);
   for (const origin of ['https://evil.example', '']) assert.equal((await route(GARMIN_LINK, { origin })).status, 403);
   assert.equal((await call('status', { origin: 'https://evil.example' })).headers.get('access-control-allow-origin'), null);
   assert.deepEqual(await errorOf(await route('https://evil.example/routes/1')), [400, 'unsupported']);

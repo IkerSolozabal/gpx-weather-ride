@@ -1,0 +1,21 @@
+// Preproducción (pre.gpx.sogra.es) en Cloudflare Workers: la web estática de dist/ y, en /api/,
+// el servicio que lee enlaces de Strava y Garmin. La publica .github/workflows/pre.yml.
+{
+  "name": "gpx-weather-ride-pre",
+  "main": "server/worker.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/api/*"]
+  },
+  // Cloudflare crea el registro DNS y el certificado. Antes hay que borrar cualquier registro de ese nombre.
+  "routes": [{ "pattern": "pre.gpx.sogra.es", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "IMPORT_APP_URL": "https://pre.gpx.sogra.es/app/"
+  }
+  // Secretos (nunca aquí): STRAVA_CLIENT_ID, STRAVA_CLIENT_SECRET e IMPORT_SESSION_SECRET. Ver README.
+}

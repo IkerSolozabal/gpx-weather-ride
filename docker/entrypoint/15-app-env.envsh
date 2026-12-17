@@ -28,7 +28,4 @@ else
   export ROBOTS_HEADER="noindex, nofollow"
 fi
 
-# A dónde reenvía nginx /api/ (contenedor import-pre en compose.yml).
-: "${IMPORT_UPSTREAM:=import-pre:8787}"
-
-export APP_ENV WEATHER_API_URL IMPORT_UPSTREAM
+export APP_ENV WEATHER_API_URL

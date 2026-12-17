@@ -44,17 +44,6 @@ server {
         try_files $uri =404;
     }
 
-    # Servicio que lee enlaces de Strava y Garmin (server/). Al ir en una variable, nginx resuelve el nombre
-    # en cada petición: la web arranca y funciona aunque ese contenedor no exista.
-    location /api/ {
-        resolver 127.0.0.11 valid=30s ipv6=off;
-        set $import_upstream "${IMPORT_UPSTREAM}";
-        proxy_pass http://$import_upstream;
-        proxy_connect_timeout 5s;
-        proxy_read_timeout 60s;
-        client_max_body_size 8k;
-    }
-
     # HTML, JS, CSS y config.js: el navegador siempre revalida (ETag), así cada despliegue se ve al momento.
     # Una ruta que no existe (p. ej. /sitemap.xml en pre) devuelve 404, no la portada.
     location / {

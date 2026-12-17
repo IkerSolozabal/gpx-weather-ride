@@ -1,4 +1,4 @@
-/** Configuración del servicio de importación, desde variables de entorno (ver .env.import.example). */
+/** Configuración del servicio de importación, desde variables de entorno (ver README y .dev.vars.example). */
 
 const url = (value, fallback) => (value || fallback).replace(/\/+$/, '');
 
@@ -9,7 +9,7 @@ function template(env, name) {
   return value;
 }
 
-export function loadServerConfig(env = process.env) {
+export function loadServerConfig(env) {
   const appUrl = new URL(env.IMPORT_APP_URL || 'http://localhost:5173/app/');
   const publicUrl = `${url(env.IMPORT_PUBLIC_URL, new URL('/api', appUrl).href)}/`;
   const secret = env.IMPORT_SESSION_SECRET || '';
@@ -19,7 +19,6 @@ export function loadServerConfig(env = process.env) {
   if (hasStrava && secret.length < 32) throw new Error('IMPORT_SESSION_SECRET tiene que tener al menos 32 caracteres (openssl rand -hex 32)');
 
   return Object.freeze({
-    port: Number(env.PORT) || 8787,
     appUrl: appUrl.href,
     publicUrl,
     basePath: new URL(publicUrl).pathname,

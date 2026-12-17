@@ -1,5 +1,7 @@
 /** Peticiones a Strava y Garmin: con tiempo máximo, sin seguir redirecciones y con tamaño limitado. */
 
+import { Buffer } from 'node:buffer';
+
 export class ImportError extends Error {
   /** @param {string} code Uno de IMPORT_ERRORS (web/js/lib/route-import.js). */
   constructor(code, status = 502) {

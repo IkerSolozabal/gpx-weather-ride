@@ -3,6 +3,7 @@
 // También atiende /api/ (importar enlaces, ver server/) con las variables STRAVA_* y GARMIN_* del entorno.
 // Sin node_modules, la página carga Leaflet desde unpkg y usa fuentes del sistema.
 import { createServer } from 'node:http';
+import { Readable } from 'node:stream';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,6 +32,18 @@ const types = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
+/** El servicio trabaja con Request y Response, como en Cloudflare. */
+async function serveApi(req, res) {
+  const hasBody = !['GET', 'HEAD'].includes(req.method);
+  const response = await importApi(
+    new Request(`http://localhost:${port}${req.url}`, { method: req.method, headers: req.headers, ...(hasBody && { body: Readable.toWeb(req), duplex: 'half' }) }),
+  );
+  const headers = Object.fromEntries(response.headers);
+  const cookies = response.headers.getSetCookie();
+  if (cookies.length) headers['set-cookie'] = cookies;
+  res.writeHead(response.status, headers).end(Buffer.from(await response.arrayBuffer()));
+}
+
 async function exists(file) {
   try {
     return (await stat(file)).isFile();
@@ -51,7 +64,7 @@ async function resolvePath(urlPath) {
 
 createServer(async (req, res) => {
   const urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-  if (urlPath.startsWith('/api/')) return importApi(req, res);
+  if (urlPath.startsWith('/api/')) return serveApi(req, res);
   // /app → /app/ (como hacen nginx y GitHub Pages), para que las rutas relativas funcionen.
   if (!urlPath.endsWith('/') && !extname(urlPath) && (await stat(join(web, urlPath)).catch(() => null))?.isDirectory()) {
     res.writeHead(301, { Location: `${urlPath}/` }).end();
