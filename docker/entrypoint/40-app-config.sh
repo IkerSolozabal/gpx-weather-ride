@@ -40,6 +40,8 @@ add maxSamples       ROUTE_MAX_SAMPLES
 add segmentM         ROUTE_SEGMENT_M
 add maxFileMb        GPX_MAX_FILE_MB
 
+add importApiUrl     ROUTE_IMPORT_URL
+
 add defaultSport     DEFAULT_SPORT
 add bikeSpeedKmh     BIKE_SPEED_KMH
 add runPace          RUN_PACE

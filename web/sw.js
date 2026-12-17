@@ -46,6 +46,7 @@ const PRECACHE = [
   './js/lib/beststart.js',
   './js/lib/elevation.js',
   './js/lib/clock.js',
+  './js/lib/garmin.js',
   './js/lib/geo.js',
   './js/lib/gpx-export.js',
   './js/lib/gpx.js',
@@ -64,6 +65,7 @@ const PRECACHE = [
   './js/ui/map.js',
   './js/ui/news.js',
   './js/ui/profile.js',
+  './js/ui/route-link.js',
   './js/ui/start-picker.js',
   './vendor/leaflet/leaflet.js',
   './vendor/leaflet/leaflet.css',
@@ -153,6 +155,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (request.method !== 'GET') return;
+  // Intermediario de Garmin: siempre a la red y sin guardar copia.
+  if (url.href.startsWith(new URL('./api/', self.location).href)) return;
 
   if (url.origin === self.location.origin) {
     const fallbackUrl = request.mode === 'navigate' ? new URL(url.pathname.includes('/app/') ? './app/' : './', self.location).href : undefined;

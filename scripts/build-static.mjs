@@ -29,6 +29,7 @@ export const ENV_MAP = {
   ROUTE_MAX_SAMPLES: 'maxSamples',
   ROUTE_SEGMENT_M: 'segmentM',
   GPX_MAX_FILE_MB: 'maxFileMb',
+  ROUTE_IMPORT_URL: 'importApiUrl',
   DEFAULT_SPORT: 'defaultSport',
   BIKE_SPEED_KMH: 'bikeSpeedKmh',
   RUN_PACE: 'runPace',
@@ -73,7 +74,8 @@ export function configJs(cfg) {
 export function cspMeta(env) {
   const api = env.WEATHER_API_URL || 'https://api.open-meteo.com/v1/forecast';
   const tiles = (env.MAP_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png').match(/^https?:\/\/[^/?#]+/)[0].replace('{s}', '*');
-  const connect = ["'self'", new URL(api).origin, tiles, ...(env.CSP_EXTRA_CONNECT || '').split(/\s+/).filter(Boolean)].join(' ');
+  const importApi = /^https?:/.test(env.ROUTE_IMPORT_URL || '') ? [new URL(env.ROUTE_IMPORT_URL).origin] : [];
+  const connect = ["'self'", new URL(api).origin, tiles, ...importApi, ...(env.CSP_EXTRA_CONNECT || '').split(/\s+/).filter(Boolean)].join(' ');
   const policy = [
     "default-src 'self'",
     "script-src 'self'",

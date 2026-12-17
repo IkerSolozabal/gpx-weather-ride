@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { handle as importApi } from '../server/worker.js';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const web = join(root, 'web');
@@ -47,6 +48,12 @@ async function resolvePath(urlPath) {
 
 createServer(async (req, res) => {
   const urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  // Enlaces de Garmin, como en Cloudflare.
+  if (urlPath.startsWith('/api/')) {
+    const response = await importApi(new Request(`http://localhost${req.url}`, { method: req.method }));
+    res.writeHead(response.status, Object.fromEntries(response.headers)).end(Buffer.from(await response.arrayBuffer()));
+    return;
+  }
   // /app → /app/ (como hacen nginx y GitHub Pages), para que las rutas relativas funcionen.
   if (!urlPath.endsWith('/') && !extname(urlPath) && (await stat(join(web, urlPath)).catch(() => null))?.isDirectory()) {
     res.writeHead(301, { Location: `${urlPath}/` }).end();

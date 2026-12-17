@@ -19,6 +19,7 @@ COPY web ./web
 COPY test ./test
 # Los tests también comprueban el generador estático y el script de arranque del contenedor.
 COPY scripts ./scripts
+COPY server ./server
 COPY docker/entrypoint ./docker/entrypoint
 RUN npm test && touch /app/.tests-ok
 

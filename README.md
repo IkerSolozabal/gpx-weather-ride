@@ -7,12 +7,12 @@ Carga una ruta GPX de ciclismo o carrera, elige la hora de salida y tu velocidad
 - **La temperatura**, la sensación térmica, las rachas y la probabilidad de lluvia en cada punto.
 - **Un perfil de altitud** relleno con el color del viento, con km y hora de paso en el eje.
 
-Es una web estática: el GPX se procesa en el navegador y nunca se sube a ningún servidor. La meteo viene de [Open-Meteo](https://open-meteo.com/) (gratis, sin clave) y el mapa de [OpenStreetMap](https://www.openstreetmap.org/) con [Leaflet](https://leafletjs.com/).
+Es una web estática: el GPX se procesa en el navegador y nunca se sube a ningún servidor. También puede leer [enlaces de rutas públicas de Garmin Connect](#importar-desde-un-enlace-de-garmin-connect); de momento, solo en preproducción. La meteo viene de [Open-Meteo](https://open-meteo.com/) (gratis, sin clave) y el mapa de [OpenStreetMap](https://www.openstreetmap.org/) con [Leaflet](https://leafletjs.com/).
 
 | Entorno | Dominio | Rama | Dónde se ejecuta |
 | --- | --- | --- | --- |
 | Producción | `gpx.sogra.es` | `main` | GitHub Pages (workflow `pages.yml`) |
-| Preproducción | `pre.gpx.sogra.es` | `develop` | Docker en la VM, imagen `ghcr.io/ikersolozabal/gpx-weather-ride:pre` |
+| Preproducción | `pre.gpx.sogra.es` | `develop` | Cloudflare Workers (`wrangler.jsonc`) |
 
 ## Páginas
 
@@ -48,6 +48,27 @@ El tiempo total no cambia (distancia ÷ media indicada); lo que cambia es cómo 
 - **Viento (bici):** al calcular la meteo, cada tramo se recorre con el viento que hace al pasar por él: con el nivel ya deducido, de cara se va más lento y a favor más rápido, así que la llegada puede adelantarse o retrasarse respecto a la estimación sin viento. El viento del pronóstico es a 10 m de altura; a la altura del ciclista se toma un 65 %, y contra el viento se aprieta algo más (hasta +10 % con 20 km/h de cara). Con 10 km/h de cara, una media de 22 km/h en llano baja a unos 19. Si el viento cambia la llegada 5 minutos o más, el resumen lo dice. «¿Cuándo salgo?» compara sin este ajuste (ya penaliza el viento de cara por su cuenta). Corriendo no se aplica.
 
 Las pendientes se miden cada 200 m para no sumar el ruido del GPS. La lógica está en `web/js/lib/pacing.js`.
+
+## Importar desde un enlace de Garmin Connect
+
+Además de subir un `.gpx`, se puede pegar el enlace de una **ruta pública** de Garmin Connect (`connect.garmin.com/app/course/…`). Se importan el nombre, el recorrido y la altitud, sin cuentas ni claves, y la ruta sigue el mismo camino que un archivo.
+
+1. Garmin ofrece una página para incrustar rutas públicas en otras webs (`/embed/course/<id>`) que lleva el recorrido completo.
+2. El navegador no puede leerla desde otra web (CORS), así que la pide un intermediario mínimo, `server/worker.js`. Solo acepta identificadores numéricos de rutas y no guarda nada.
+3. El navegador extrae los puntos (`web/js/lib/garmin.js`).
+
+| Enlace | Qué pasa |
+| --- | --- |
+| Ruta pública de Garmin | Se importa |
+| Ruta privada o borrada | Aviso. En Garmin Connect hay que cambiar su privacidad a pública |
+| Actividad de Garmin (`/activity/…`) | No se importa, solo rutas |
+| Strava | No se importa: exige iniciar sesión, y su API, una suscripción |
+
+Cuando no se puede importar, la app explica cómo descargar el GPX a mano y ofrece elegir el archivo.
+
+**Limitación:** no es una API oficial. Si Garmin cambia esa página o la cierra, la importación dejará de funcionar hasta adaptar `parseCoursePage`; la app lo avisará y los archivos seguirán funcionando.
+
+`npm run dev` incluye el intermediario. Para activarlo en producción basta con crear la variable del repositorio `ROUTE_IMPORT_URL` con `https://pre.gpx.sogra.es/api/` (GitHub Pages no puede ejecutarlo) y volver a publicar.
 
 ## Rutas recientes
 
@@ -161,6 +182,8 @@ web/                    La web que se sirve (HTML, CSS y módulos JS, sin compil
     ├── i18n.js         Textos en español e inglés (portada y app)
     ├── lib/            Lógica pura y testeada: GPX, geometría, tiempos, meteo, viento, plan
     └── ui/             Mapa (Leaflet), perfil (SVG) y formato
+server/worker.js        Intermediario para leer rutas de Garmin (Cloudflare Workers)
+wrangler.jsonc          Preproducción en Cloudflare Workers
 test/                   Tests con node --test (sin dependencias)
 scripts/                Servidor de desarrollo y generador de la web estática (GitHub Pages)
 docker/                 Plantilla de nginx y scripts que generan config.js al arrancar
@@ -185,9 +208,9 @@ No hay paso de compilación: editas `web/` y recargas. Para probar otra configur
 ## Flujo de ramas
 
 1. Trabaja en una rama a partir de `develop` (`feat/...`, `fix/...`) y abre un PR hacia `develop`.
-2. Al fusionar en `develop`, GitHub Actions pasa los tests y publica la imagen `:pre`.
-3. En la VM: `docker compose pull web-pre && docker compose up -d web-pre` → revísalo en `pre.gpx.sogra.es`.
-4. Cuando esté bien, PR de `develop` a `main`. Al fusionar, el workflow **Producción (GitHub Pages)** pasa los tests y publica la web en `gpx.sogra.es`. No hay que tocar nada en la VM.
+2. Al fusionar en `develop`, Cloudflare publica la web en `pre.gpx.sogra.es`.
+3. Revísalo allí.
+4. Cuando esté bien, PR de `develop` a `main`. Al fusionar, el workflow **Producción (GitHub Pages)** pasa los tests y publica la web en `gpx.sogra.es`.
 
 Cada imagen de Docker se publica también con la etiqueta `sha-<commit>`, para volver a una versión anterior fijando `PRE_IMAGE` en `.env`. La versión desplegada (rama@commit) aparece al pie de la página.
 
@@ -221,7 +244,35 @@ Para darla de alta en Google: [Search Console](https://search.google.com/search-
 
 La CI sigue publicando la imagen `:latest` desde `main`. Si algún día quieres volver a servir producción desde la VM, levanta el servicio `web` de `compose.yml` y apunta `gpx.sogra.es` al puerto 8080.
 
-## Preproducción en la VM Linux
+## Preproducción en Cloudflare Workers
+
+Cloudflare sirve la web y ejecuta el intermediario de Garmin en `/api/`, en el plan gratuito, sin servidor, claves ni secretos. No toca `gpx.sogra.es`. GitHub Pages no sirve para pre: solo admite un dominio por repositorio y no ejecuta código.
+
+### Configurar una vez
+
+1. **DNS:** en Cloudflare, borra el registro `pre.gpx` de `sogra.es`. Al publicar se crea solo, con su certificado; si ya existe un `CNAME`, la publicación falla.
+2. **Conectar el repositorio:** en Cloudflare, *Workers & Pages* → *Create* → importar este repositorio de GitHub.
+   - Nombre: `gpx-weather-ride-pre` (tiene que coincidir con `wrangler.jsonc`).
+   - Rama de producción: `develop`.
+   - Comando de compilación: vacío. Comando de despliegue: `npx wrangler deploy`.
+
+Desde entonces, cada push a `develop` se publica solo.
+
+### Qué probar en pre
+
+| Caso | Resultado esperado |
+| --- | --- |
+| Subir un `.gpx`, arrastrarlo, abrir uno reciente | Igual que siempre |
+| Ruta pública de Garmin | Mismo nombre y distancia que en Garmin; el desnivel varía algo porque la app suaviza la altitud |
+| Ruta pública sin altitud | La altitud aparece como «estimado» |
+| Ruta privada, borrada o inexistente | «Garmin no encuentra esta ruta», con la vía manual |
+| Actividad de Garmin, enlace de Strava, otra web, texto suelto | Un aviso distinto en cada caso |
+| Sin conexión | Error al importar; las rutas recientes siguen abriéndose |
+| Ruta importada: meteo, sentido contrario, compartir, imagen | Igual que con un archivo |
+
+## Alternativa: preproducción en una VM Linux
+
+Con Docker se sirve solo la web; para los enlaces de Garmin, `ROUTE_IMPORT_URL` tiene que apuntar a un intermediario ya publicado.
 
 ### 1. Preparar la VM (una vez)
 
@@ -368,6 +419,7 @@ La lista completa, con sus valores por defecto, está comentada en [`.env.pro.ex
 | Meteo | `WEATHER_API_URL`, `WEATHER_API_KEY`, `WEATHER_MODELS`, `WEATHER_FORECAST_DAYS` |
 | Mapa | `MAP_TILE_URL`, `MAP_TILE_ATTRIBUTION`, `MAP_MAX_ZOOM` |
 | Cálculo | `ROUTE_SAMPLE_KM`, `ROUTE_MAX_SAMPLES`, `ROUTE_SEGMENT_M`, `GPX_MAX_FILE_MB` |
+| Enlaces de Garmin | `ROUTE_IMPORT_URL` (dirección del intermediario; vacío = solo archivos) |
 | Formulario | `DEFAULT_SPORT`, `BIKE_SPEED_KMH`, `RUN_PACE`, `BIKE_MARKER_KM`, `RUN_MARKER_KM` |
 | Mejor momento para salir | `BEST_START_STEP_MIN`, `TEMP_COMFORT_MIN`, `TEMP_COMFORT_MAX` |
 | Viento | `WIND_CALM_KMH`, `WIND_HEAD_ANGLE`, `WIND_TAIL_ANGLE` |
@@ -389,7 +441,7 @@ La lista completa, con sus valores por defecto, está comentada en [`.env.pro.ex
 
 ## Ideas para siguientes versiones
 
-- Importar desde Strava o Ride with GPS.
+- Importar desde Ride with GPS o Komoot.
 
 ## Licencia
 

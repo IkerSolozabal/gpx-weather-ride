@@ -3,4 +3,5 @@
 // variables de entorno (ver docker/entrypoint/40-app-config.sh y .env.*.example).
 window.APP_CONFIG = {
   appEnv: 'dev',
+  importApiUrl: '../api/', // lo sirve scripts/dev-server.mjs
 };

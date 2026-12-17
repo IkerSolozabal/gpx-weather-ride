@@ -4,6 +4,7 @@ web/vendor/
 .env.*
 !.env.example
 !.env.*.example
+.wrangler/
 *.log
 .DS_Store
 .vscode/

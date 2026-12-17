@@ -39,6 +39,8 @@ export const DEFAULTS = Object.freeze({
   tailAngle: 135,
 
   maxFileMb: 10,
+
+  importApiUrl: '', // intermediario para enlaces de Garmin (server/worker.js); vacío: solo archivos
 });
 
 const NUMERIC = Object.keys(DEFAULTS).filter((k) => typeof DEFAULTS[k] === 'number');
