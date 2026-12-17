@@ -27,6 +27,11 @@ test('cspMeta permite el origen de la API de meteo', () => {
   );
 });
 
+test('cspMeta añade el servicio de importación solo si está en otro dominio', () => {
+  assert.equal(cspMeta({ ROUTE_IMPORT_URL: '../api/' }), cspMeta({}));
+  assert.match(cspMeta({ ROUTE_IMPORT_URL: 'https://api.gpx.sogra.es/api/' }), /connect-src [^;]* https:\/\/api\.gpx\.sogra\.es;/);
+});
+
 test('SEO: canonical, og:url e imagen absolutos en la portada y en la app, y sitemap con las dos', async () => {
   const { injectSeo, siteUrlFromEnv, sitemapXml } = await import('../scripts/build-static.mjs');
   assert.equal(siteUrlFromEnv({ PAGES_CNAME: 'gpx.sogra.es' }), 'https://gpx.sogra.es');

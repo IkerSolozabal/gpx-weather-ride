@@ -39,6 +39,8 @@ export const DEFAULTS = Object.freeze({
   tailAngle: 135,
 
   maxFileMb: 10,
+
+  importApiUrl: '', // servicio que lee enlaces de Strava y Garmin (server/); vacío: solo archivos
 });
 
 const NUMERIC = Object.keys(DEFAULTS).filter((k) => typeof DEFAULTS[k] === 'number');

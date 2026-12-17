@@ -55,6 +55,7 @@ jobs:
           ROUTE_MAX_SAMPLES: ${{ vars.ROUTE_MAX_SAMPLES }}
           ROUTE_SEGMENT_M: ${{ vars.ROUTE_SEGMENT_M }}
           GPX_MAX_FILE_MB: ${{ vars.GPX_MAX_FILE_MB }}
+          ROUTE_IMPORT_URL: ${{ vars.ROUTE_IMPORT_URL }}
           DEFAULT_SPORT: ${{ vars.DEFAULT_SPORT }}
           BIKE_SPEED_KMH: ${{ vars.BIKE_SPEED_KMH }}
           RUN_PACE: ${{ vars.RUN_PACE }}

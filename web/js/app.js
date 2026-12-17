@@ -20,6 +20,7 @@ import { relativeWind, WIND } from './lib/wind.js';
 import { createMap, relLabel } from './ui/map.js';
 import { createNews } from './ui/news.js';
 import { createProfile } from './ui/profile.js';
+import { createRouteLink } from './ui/route-link.js';
 import * as f from './ui/format.js';
 
 const cfg = loadConfig();
@@ -153,6 +154,15 @@ function init() {
   $('stops').addEventListener('click', onStopsClick);
   $('news-open').addEventListener('click', () => news.open(NEWS));
   setupDrop();
+  // Sin servicio de importación (ROUTE_IMPORT_URL vacío) solo se admiten archivos.
+  if (cfg.importApiUrl) {
+    state.routeLink = createRouteLink($('link-import'), {
+      base: cfg.importApiUrl,
+      onStart: hideMessage,
+      onGpx: (gpx) => loadGpx(gpx, ''),
+      pickFile: () => els.file.click(),
+    });
+  }
 
   refreshTexts();
   renderRecent();
@@ -175,6 +185,7 @@ function refreshTexts() {
   applyI18n();
   state.startPicker?.refresh();
   news.refresh();
+  state.routeLink?.refresh();
   $('credits').innerHTML = t('footer', {
     meteo: '<a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>',
     map: cfg.tileAttribution,
@@ -215,22 +226,34 @@ async function loadFile(file) {
   } catch {
     return showMessage(t('err_read'));
   }
+  els.file.value = '';
+  const error = loadGpx(text, file.name.replace(/\.gpx$/i, ''));
+  if (error) showMessage(t(`err_${error}`));
+}
+
+/**
+ * Carga el texto de un GPX (de un archivo o de un enlace) como ruta actual.
+ * @returns {string|null} Código de error si no se puede leer; en ese caso no cambia nada.
+ */
+function loadGpx(text, fallbackName) {
+  let track;
+  let name;
   try {
     const gpx = parseGpx(text);
-    state.track = buildTrack(gpx.points);
-    state.routeName = gpx.name || file.name.replace(/\.gpx$/i, '');
+    track = buildTrack(gpx.points);
+    name = gpx.name || fallbackName;
   } catch (err) {
-    return showMessage(err instanceof GpxError ? t(`err_${err.code}`) : t('err_read'));
-  } finally {
-    els.file.value = '';
+    return err instanceof GpxError ? err.code : 'read';
   }
+  state.track = track;
+  state.routeName = name;
   state.reversed = false;
   setStops();
   // Una ruta nueva sustituye a la del enlace compartido.
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   showLoadedRoute();
-  await fillElevation();
-  rememberRoute();
+  fillElevation().then(rememberRoute);
+  return null;
 }
 
 /** GPX recibido con «Compartir» desde otra app: el service worker lo deja en la caché (ver sw.js). */
@@ -255,6 +278,7 @@ async function loadSharedFile() {
 
 /** Prepara la interfaz para la ruta de state.track (de un GPX o de un enlace). */
 function showLoadedRoute() {
+  state.routeLink?.cancel();
   state.plan = null;
   state.cache = null;
   state.best = null;

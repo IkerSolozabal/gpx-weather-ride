@@ -4,7 +4,7 @@
 #
 # Ojo: compila el código de la rama que tengas en esta carpeta. Para tener pre
 # (develop) y pro (main) a la vez con este método, usa dos clones, uno por rama,
-# y levanta en cada uno solo su servicio (web o web-pre). Ver README.
+# y levanta en cada uno solo sus servicios (web, o web-pre e import-pre). Ver README.
 
 services:
   web:
@@ -20,3 +20,9 @@ services:
       context: .
       args:
         APP_VERSION: ${APP_VERSION:-local}
+
+  import-pre:
+    image: gpx-weather-ride-import-pre:local
+    build:
+      context: .
+      target: import

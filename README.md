@@ -7,7 +7,7 @@ Carga una ruta GPX de ciclismo o carrera, elige la hora de salida y tu velocidad
 - **La temperatura**, la sensación térmica, las rachas y la probabilidad de lluvia en cada punto.
 - **Un perfil de altitud** relleno con el color del viento, con km y hora de paso en el eje.
 
-Es una web estática: el GPX se procesa en el navegador y nunca se sube a ningún servidor. La meteo viene de [Open-Meteo](https://open-meteo.com/) (gratis, sin clave) y el mapa de [OpenStreetMap](https://www.openstreetmap.org/) con [Leaflet](https://leafletjs.com/).
+Es una web estática: el GPX se procesa en el navegador y nunca se sube a ningún servidor. Opcionalmente, un pequeño servicio aparte lee [enlaces de Strava y Garmin Connect](#importar-desde-un-enlace); de momento, solo en preproducción. La meteo viene de [Open-Meteo](https://open-meteo.com/) (gratis, sin clave) y el mapa de [OpenStreetMap](https://www.openstreetmap.org/) con [Leaflet](https://leafletjs.com/).
 
 | Entorno | Dominio | Rama | Dónde se ejecuta |
 | --- | --- | --- | --- |
@@ -48,6 +48,52 @@ El tiempo total no cambia (distancia ÷ media indicada); lo que cambia es cómo 
 - **Viento (bici):** al calcular la meteo, cada tramo se recorre con el viento que hace al pasar por él: con el nivel ya deducido, de cara se va más lento y a favor más rápido, así que la llegada puede adelantarse o retrasarse respecto a la estimación sin viento. El viento del pronóstico es a 10 m de altura; a la altura del ciclista se toma un 65 %, y contra el viento se aprieta algo más (hasta +10 % con 20 km/h de cara). Con 10 km/h de cara, una media de 22 km/h en llano baja a unos 19. Si el viento cambia la llegada 5 minutos o más, el resumen lo dice. «¿Cuándo salgo?» compara sin este ajuste (ya penaliza el viento de cara por su cuenta). Corriendo no se aplica.
 
 Las pendientes se miden cada 200 m para no sumar el ruido del GPS. La lógica está en `web/js/lib/pacing.js`.
+
+## Importar desde un enlace
+
+Además de subir un `.gpx`, se puede pegar un enlace de ruta. La app reconoce de qué plataforma es y pide el GPX al **servicio de importación** (`server/`, Node sin dependencias), porque el navegador no puede leer Strava ni Garmin directamente (CORS y credenciales). El GPX que devuelve sigue el mismo camino que un archivo.
+
+| Enlace | Qué pasa |
+| --- | --- |
+| `strava.com/routes/…` | Se importa con la API oficial, tras pulsar **Conectar con Strava** |
+| `strava.com/activities/…` | No se importa: la API no exporta actividades a GPX. Se explica cómo hacerlo a mano |
+| `strava.app.link/…` | Se pide la dirección completa |
+| `connect.garmin.com/…/course/…` y `…/activity/…` | Se reconoce. Solo se importa si hay una dirección configurada (ver abajo); si no, se explica cómo descargar el GPX |
+
+Cuando la importación automática no es posible, la app enseña los pasos para descargar el GPX, un enlace a la ruta y un botón para elegir el archivo descargado.
+
+### Limitaciones reales
+
+**Strava**
+
+- Hasta las rutas públicas exigen iniciar sesión, así que cada persona conecta su cuenta (OAuth, permisos `read` y `read_all`). No se usa un token común a propósito: los [términos de la API](https://www.strava.com/legal/api) no permiten enseñar a otros los datos de una cuenta.
+- Crear la aplicación en Strava requiere una suscripción. Las nuevas empiezan en modo de **un solo usuario**: solo puede conectarse la cuenta que la creó. Ampliarlo se pide en su panel ([detalles](https://developers.strava.com/docs/getting-started/)).
+- Límite por defecto: 200 peticiones cada 15 minutos y 2.000 al día para toda la aplicación.
+- La API cambia de dirección a `https://api-v3.strava.com`, disponible desde el 4 de enero de 2027: se ajusta con `STRAVA_API_URL`.
+- Antes de abrirlo al público hay que usar el botón oficial «Connect with Strava» que piden sus [normas de marca](https://developers.strava.com/guidelines/).
+
+**Garmin Connect**
+
+- No hay API pública para leer la ruta de un enlace (la Courses API es para empresas aprobadas) y su `robots.txt` excluye `/app/` y `/modern/`. Por eso **de fábrica no se consulta Garmin**.
+- Si consigues una dirección autorizada que devuelva el GPX, ponla con `{id}` en `GARMIN_COURSE_GPX_URL` o `GARMIN_ACTIVITY_GPX_URL`. Si Garmin responde con un bloqueo o un inicio de sesión, se avisa y se ofrece la vía manual; no se intenta esquivar.
+
+### Privacidad y seguridad
+
+- El servicio no guarda ni registra enlaces, rutas ni tokens. La sesión de Strava va en una cookie cifrada y `HttpOnly`; **Desconectar** la borra y retira el permiso en Strava.
+- Nunca pide la URL que llega del navegador: solo usa el identificador numérico, con destinos fijos.
+- Solo acepta peticiones de la web indicada en `IMPORT_APP_URL`.
+
+### Probarlo en local
+
+`npm run dev` ya incluye el servicio en `/api/`. Para conectar Strava, arráncalo con sus variables (Strava admite `localhost` como vuelta):
+
+```bash
+STRAVA_CLIENT_ID=… STRAVA_CLIENT_SECRET=… IMPORT_SESSION_SECRET=$(openssl rand -hex 32) npm run dev
+```
+
+### Llevarlo a producción
+
+GitHub Pages no puede ejecutar el servicio, así que `gpx.sogra.es` sigue admitiendo solo archivos mientras `ROUTE_IMPORT_URL` esté vacía. Para activarlo: otra copia del servicio en la VM con su propio subdominio (por ejemplo `api.gpx.sogra.es`), `IMPORT_APP_URL=https://gpx.sogra.es/app/`, `IMPORT_PUBLIC_URL=https://api.gpx.sogra.es/api/` y la variable del repositorio `ROUTE_IMPORT_URL` con esa misma dirección. Tiene que colgar de `sogra.es` para que el navegador envíe la cookie.
 
 ## Rutas recientes
 
@@ -161,6 +207,7 @@ web/                    La web que se sirve (HTML, CSS y módulos JS, sin compil
     ├── i18n.js         Textos en español e inglés (portada y app)
     ├── lib/            Lógica pura y testeada: GPX, geometría, tiempos, meteo, viento, plan
     └── ui/             Mapa (Leaflet), perfil (SVG) y formato
+server/                 Servicio que convierte enlaces de Strava y Garmin en GPX (opcional)
 test/                   Tests con node --test (sin dependencias)
 scripts/                Servidor de desarrollo y generador de la web estática (GitHub Pages)
 docker/                 Plantilla de nginx y scripts que generan config.js al arrancar
@@ -186,7 +233,7 @@ No hay paso de compilación: editas `web/` y recargas. Para probar otra configur
 
 1. Trabaja en una rama a partir de `develop` (`feat/...`, `fix/...`) y abre un PR hacia `develop`.
 2. Al fusionar en `develop`, GitHub Actions pasa los tests y publica la imagen `:pre`.
-3. En la VM: `docker compose pull web-pre && docker compose up -d web-pre` → revísalo en `pre.gpx.sogra.es`.
+3. En la VM: `docker compose pull web-pre import-pre && docker compose up -d web-pre import-pre` → revísalo en `pre.gpx.sogra.es`.
 4. Cuando esté bien, PR de `develop` a `main`. Al fusionar, el workflow **Producción (GitHub Pages)** pasa los tests y publica la web en `gpx.sogra.es`. No hay que tocar nada en la VM.
 
 Cada imagen de Docker se publica también con la etiqueta `sha-<commit>`, para volver a una versión anterior fijando `PRE_IMAGE` en `.env`. La versión desplegada (rama@commit) aparece al pie de la página.
@@ -235,7 +282,10 @@ git clone -b develop https://github.com/IkerSolozabal/gpx-weather-ride.git /opt/
 cd /opt/gpx-weather-ride
 cp .env.example .env            # puertos e imágenes
 cp .env.pre.example .env.pre    # configuración de preproducción
+cp .env.import.example .env.import-pre && chmod 600 .env.import-pre   # credenciales de Strava
 ```
+
+Si la VM ya estaba montada: `git pull`, añade `ROUTE_IMPORT_URL=../api/` a tu `.env.pre` y crea `.env.import-pre`.
 
 En la VM solo hacen falta `compose.yml` y los `.env`: el código va dentro de la imagen.
 
@@ -243,7 +293,7 @@ Si el proxy inverso está en otra máquina (por ejemplo, el Synology), pon `PRE_
 
 ### 3. Acceso a las imágenes de GHCR
 
-Las imágenes se publican en `ghcr.io/ikersolozabal/gpx-weather-ride`. Elige una opción:
+Las imágenes se publican en `ghcr.io/ikersolozabal/gpx-weather-ride` y `…/gpx-weather-ride-import` (son dos paquetes: repite el ajuste en cada uno). Elige una opción:
 
 - **Hacer público el paquete** (lo más sencillo): GitHub → tu perfil → Packages → `gpx-weather-ride` → Package settings → Change visibility → Public.
 - **Mantenerlo privado** e iniciar sesión en la VM con un token personal (classic) con permiso `read:packages`:
@@ -254,11 +304,14 @@ Las imágenes se publican en `ghcr.io/ikersolozabal/gpx-weather-ride`. Elige una
 ### 4. Arrancar y actualizar
 
 ```bash
-docker compose pull web-pre
-docker compose up -d web-pre
-docker compose ps                 # debe salir "healthy"
-curl -s localhost:8081/healthz    # ok
+docker compose pull web-pre import-pre
+docker compose up -d web-pre import-pre
+docker compose ps                    # los dos deben salir "healthy"
+curl -s localhost:8081/healthz       # ok
+curl -s localhost:8081/api/status    # {"strava":{"enabled":true,"connected":false}}
 ```
+
+Los dos son independientes: si `import-pre` no está, la web funciona y solo falla la importación por enlace.
 
 Para actualizar tras un merge en `develop`, repite `pull` y `up -d`.
 
@@ -267,15 +320,35 @@ Para actualizar tras un merge en `develop`, repite `pull` y `up -d`.
 - **Synology (DSM):** Panel de control → Portal de inicio de sesión → Avanzado → Proxy inverso. Origen `HTTPS` · `pre.gpx.sogra.es` · `443` → destino `HTTP` · IP de la VM · `8081`. Asigna el certificado de Let's Encrypt de `pre.gpx.sogra.es`. Recomendado: un perfil de control de acceso que solo permita tu IP.
 - **Caddy en la VM:** copia `deploy/Caddyfile.example` a `/etc/caddy/Caddyfile` y ejecuta `sudo systemctl reload caddy`.
 
+### 6. Probar enlaces de Strava y Garmin en pre
+
+1. En <https://www.strava.com/settings/api> crea una aplicación con *Authorization Callback Domain* `pre.gpx.sogra.es`.
+2. Rellena `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET` e `IMPORT_SESSION_SECRET` en `.env.import-pre` y ejecuta `docker compose up -d import-pre`.
+3. Abre `https://pre.gpx.sogra.es/app/` y comprueba:
+
+| Caso | Resultado esperado |
+| --- | --- |
+| Subir un `.gpx`, arrastrarlo, abrir uno reciente | Igual que siempre |
+| Ruta de Strava sin conectar | Pide conectar y, al volver, importa sola ese enlace |
+| Ruta propia pública y ruta propia privada | Se importan con nombre, distancia y desnivel |
+| Ruta privada de otra persona o borrada | «No encuentra» o «no te deja ver», con la vía manual |
+| Cancelar en la pantalla de Strava, o desmarcar los permisos | Aviso de que falta el permiso |
+| Cuenta de Strava distinta de la que creó la aplicación | Strava la rechaza mientras esté en modo de un solo usuario |
+| Desconectar, o retirar el permiso desde Strava | El siguiente enlace vuelve a pedir conectar |
+| Actividad de Strava, enlace corto, otra web, texto suelto | Un aviso distinto en cada caso |
+| Ruta y actividad de Garmin | Pasos para descargar el GPX y botón para elegirlo |
+| Parar el servicio (`docker compose stop import-pre`) | Error al importar; los archivos siguen funcionando |
+| Ruta importada: meteo, sentido contrario, compartir, imagen | Igual que con un archivo |
+
 ### Alternativa: compilar en la VM sin GHCR
 
 ```bash
 git clone -b develop https://github.com/IkerSolozabal/gpx-weather-ride.git /opt/gpx-pre
 cd /opt/gpx-pre && cp .env.example .env && cp .env.pre.example .env.pre
-docker compose -f compose.yml -f compose.build.yml up -d --build web-pre
+docker compose -f compose.yml -f compose.build.yml up -d --build web-pre import-pre
 
 # Actualizar
-git pull && docker compose -f compose.yml -f compose.build.yml up -d --build web-pre
+git pull && docker compose -f compose.yml -f compose.build.yml up -d --build web-pre import-pre
 ```
 
 ## Configuración de producción
@@ -368,12 +441,13 @@ La lista completa, con sus valores por defecto, está comentada en [`.env.pro.ex
 | Meteo | `WEATHER_API_URL`, `WEATHER_API_KEY`, `WEATHER_MODELS`, `WEATHER_FORECAST_DAYS` |
 | Mapa | `MAP_TILE_URL`, `MAP_TILE_ATTRIBUTION`, `MAP_MAX_ZOOM` |
 | Cálculo | `ROUTE_SAMPLE_KM`, `ROUTE_MAX_SAMPLES`, `ROUTE_SEGMENT_M`, `GPX_MAX_FILE_MB` |
+| Importar enlaces | `ROUTE_IMPORT_URL` (vacío = solo archivos). En el servicio, ver [`.env.import.example`](.env.import.example): `IMPORT_APP_URL`, `IMPORT_PUBLIC_URL`, `IMPORT_SESSION_SECRET`, `IMPORT_TIMEOUT_S`, `STRAVA_*`, `GARMIN_*` |
 | Formulario | `DEFAULT_SPORT`, `BIKE_SPEED_KMH`, `RUN_PACE`, `BIKE_MARKER_KM`, `RUN_MARKER_KM` |
 | Mejor momento para salir | `BEST_START_STEP_MIN`, `TEMP_COMFORT_MIN`, `TEMP_COMFORT_MAX` |
 | Viento | `WIND_CALM_KMH`, `WIND_HEAD_ANGLE`, `WIND_TAIL_ANGLE` |
 | Seguridad | `CSP_EXTRA_CONNECT` |
 | Solo GitHub Pages | `SITE_URL` (por defecto `https://gpx.sogra.es`, para canonical y sitemap), `PAGES_CNAME` (opcional, escribe el archivo `CNAME`) |
-| Compose (`.env`) | `PRO_BIND`, `PRO_PORT`, `PRE_BIND`, `PRE_PORT`, `PRO_IMAGE`, `PRE_IMAGE` |
+| Compose (`.env`) | `PRO_BIND`, `PRO_PORT`, `PRE_BIND`, `PRE_PORT`, `PRO_IMAGE`, `PRE_IMAGE`, `PRE_IMPORT_IMAGE` |
 
 `APP_ENV` lo fija `compose.yml` (`pro` o `pre`). En `pre` se muestra una franja de aviso, el título lleva "(pre)" y la web no se indexa (`X-Robots-Tag` y `robots.txt`).
 
@@ -389,7 +463,7 @@ La lista completa, con sus valores por defecto, está comentada en [`.env.pro.ex
 
 ## Ideas para siguientes versiones
 
-- Importar desde Strava o Ride with GPS.
+- Importar desde Ride with GPS o Komoot.
 
 ## Licencia
 

@@ -58,6 +58,27 @@
           <span class="drop-hint" data-i18n="dropHint"></span>
         </label>
 
+        <form class="link-import" id="link-import" novalidate hidden>
+          <label class="field-label" for="link-url" data-i18n="linkLabel">Pega un enlace de ruta de Strava o Garmin Connect</label>
+          <div class="link-row">
+            <input type="text" id="link-url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="link-status" data-i18n-placeholder="linkPlaceholder">
+            <button type="submit" class="secondary" id="link-submit">
+              <span class="spinner" aria-hidden="true"></span>
+              <span data-i18n="linkSubmit">Importar</span>
+            </button>
+          </div>
+          <p class="link-status" id="link-status" aria-live="polite"></p>
+          <button type="button" class="secondary" id="link-connect" data-i18n="linkConnect" hidden>Conectar con Strava</button>
+          <div class="link-help" id="link-help" hidden>
+            <p id="link-steps"></p>
+            <p class="link-help-actions">
+              <a id="link-open" target="_blank" rel="noopener noreferrer"></a>
+              <button type="button" class="link-btn" id="link-pick" data-i18n="linkPick">Elegir el GPX descargado</button>
+            </p>
+          </div>
+          <p class="link-account" id="link-account" hidden><span data-i18n="linkAccount">Strava conectado</span> · <button type="button" class="link-btn" id="link-disconnect" data-i18n="linkDisconnect">Desconectar</button></p>
+        </form>
+
         <div class="route" id="route" hidden>
           <div class="route-head">
             <p class="route-name" id="route-name"></p>
