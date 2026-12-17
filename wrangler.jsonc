@@ -12,6 +12,8 @@
   },
   // Cloudflare crea el registro DNS y el certificado. Antes hay que borrar cualquier registro de ese nombre.
   "routes": [{ "pattern": "pre.gpx.sogra.es", "custom_domain": true }],
+  // Sin esto, `wrangler dev` cambia la cabecera Origin por el dominio de arriba y el servicio rechaza los POST.
+  "dev": { "host": "localhost:8787", "upstream_protocol": "http" },
   "workers_dev": false,
   "preview_urls": false,
   "vars": {

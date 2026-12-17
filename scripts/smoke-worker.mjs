@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 
-const WEB = 'http://127.0.0.1:8787';
+const WEB = 'http://localhost:8787';
 const GPX = '<gpx><trk><name>Prueba</name><trkseg><trkpt lat="43" lon="-2"/><trkpt lat="43.1" lon="-2"/></trkseg></trk></gpx>';
 
 const strava = createServer((req, res) => {
